@@ -305,6 +305,47 @@ describe("PHI Detection in Anonymization", function () {
       }
     });
 
+    it("should hash the trimmed, lowercased Patient ID like stable_hash in Python", async function () {
+      const data = [
+        ["Patient ID", "Score"],
+        ["  P0042 ", 85],
+      ];
+      const output = await anonymizeAndParse(createXlsxBuffer(data));
+
+      const salt = process.env.BIOBLOCK_STUDY_SALT;
+      const expected =
+        "WID_" +
+        crypto
+          .createHash("sha256")
+          .update(`${salt}:PATIENT_ID:p0042`)
+          .digest("hex")
+          .substring(0, 8);
+      expect(output[1][0]).to.equal(expected);
+    });
+
+    it("should give the same wallet the same WID regardless of letter case", async function () {
+      const data = [
+        ["Name", "Score"],
+        ["John Doe", 85],
+      ];
+      const upload = async (walletAddress) => {
+        const res = await request(app)
+          .post("/api/anonymize")
+          .attach("file", createXlsxBuffer(data), "test.xlsx")
+          .field("walletAddress", walletAddress)
+          .field("generatePreview", "true");
+        expect(res.status).to.equal(200);
+        const wb = XLSX.read(Buffer.from(res.body.files.main.data, "base64"), { type: "buffer" });
+        return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+      };
+
+      const checksummed = await upload("0x52908400098527886E0F7030069857D2E4169EE7");
+      const lowercase = await upload("0x52908400098527886e0f7030069857d2e4169ee7");
+
+      expect(String(checksummed[1][0])).to.match(WID_PATTERN);
+      expect(checksummed[1][0]).to.equal(lowercase[1][0]);
+    });
+
     it("should refuse to anonymize when no salt is configured", async function () {
       const data = [
         ["Patient ID", "Name"],

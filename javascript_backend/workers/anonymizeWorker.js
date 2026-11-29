@@ -69,7 +69,9 @@ const STUDY_SALT_ENV_VAR = "BIOBLOCK_STUDY_SALT";
 // Salted the same way as stable_hash in python_backend/services/text_anonymization.py,
 // so a WID can't be reversed by hashing guessed Patient IDs
 const generateAnonymizedId = (input, salt) => {
-  const hash = crypto.createHash("sha256").update(`${salt}:PATIENT_ID:${input}`).digest("hex");
+  // Normalize like stable_hash in python_backend, so P0042 and p0042 get the same WID
+  const normalized = String(input).trim().toLowerCase();
+  const hash = crypto.createHash("sha256").update(`${salt}:PATIENT_ID:${normalized}`).digest("hex");
   return `WID_${hash.substring(0, 8)}`;
 };
 
