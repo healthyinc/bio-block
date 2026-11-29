@@ -410,7 +410,7 @@ export default function UploadData({
       const jsonResponse = await response.json();
 
       const mainFileBuffer = Uint8Array.from(
-        atob(jsonResponse.files.main.buffer),
+        atob(jsonResponse.files.main.data),
         (c) => c.charCodeAt(0)
       );
       const mainFile = new File([mainFileBuffer], jsonResponse.files.main.filename, {
@@ -418,7 +418,7 @@ export default function UploadData({
       });
 
       const previewFileBuffer = Uint8Array.from(
-        atob(jsonResponse.files.preview.buffer),
+        atob(jsonResponse.files.preview.data),
         (c) => c.charCodeAt(0)
       );
       const previewFile = new File(
