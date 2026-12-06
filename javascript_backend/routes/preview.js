@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const multer = require("multer");
 const previewController = require("../controllers/previewController");
+const { createUploadErrorHandler } = require("../middleware/uploadErrorHandler");
 
 // Setup multer for in-memory file storage. This is how we get req.file
 const storage = multer.memoryStorage();
@@ -20,5 +21,7 @@ router.post("/image", upload.single("file"), previewController.getImagePreview);
 router.post("/spreadsheet", upload.single("file"), previewController.getSpreadsheetPreview);
 router.post("/pdf", upload.single("file"), previewController.getPdfPreview);
 router.post("/dicom", upload.single("file"), previewController.getDicomPreview);
+
+router.use(createUploadErrorHandler("File too large. Maximum size is 100MB."));
 
 module.exports = router;
