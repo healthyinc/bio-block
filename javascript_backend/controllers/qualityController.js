@@ -34,11 +34,36 @@ const upload = multer({
   },
 });
 
+const ISO_OR_NUMERIC_DATE_REGEX =
+  /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}[-/]\d{1,2}[-/]\d{4})$/;
+
 function inferType(value) {
-  if (value === null || value === undefined || value === "") return "empty";
-  if (!isNaN(Date.parse(value)) && typeof value === "string" && value.includes("-")) return "date";
-  if (!isNaN(Number(value))) return "number";
-  if (typeof value === "boolean" || value === "true" || value === "false") return "boolean";
+  if (value === null || value === undefined) return "empty";
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? "empty" : "date";
+  }
+
+  if (typeof value === "boolean") return "boolean";
+
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? "number" : "empty";
+  }
+
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return "empty";
+
+    const lower = trimmed.toLowerCase();
+    if (lower === "true" || lower === "false") return "boolean";
+
+    if (ISO_OR_NUMERIC_DATE_REGEX.test(trimmed) && !Number.isNaN(Date.parse(trimmed))) {
+      return "date";
+    }
+
+    if (Number.isFinite(Number(trimmed))) return "number";
+  }
+
   return "text";
 }
 
@@ -224,5 +249,6 @@ const analyzeDatasetQuality = async (req, res) => {
 
 module.exports = {
   analyzeDatasetQuality,
+  inferType,
   upload,
 };
