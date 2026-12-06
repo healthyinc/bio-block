@@ -5,12 +5,18 @@ const fs = require("fs");
 const os = require("os");
 const crypto = require("crypto");
 
+const sanitizeFileName = (name) => {
+  const base = path.basename(String(name || "upload"));
+  return base.replace(/["\r\n/\\]/g, "_") || "upload";
+};
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, os.tmpdir());
   },
   filename: (req, file, cb) => {
-    const uniqueName = `upload-${crypto.randomUUID()}-${file.originalname}`;
+    const safeName = sanitizeFileName(file.originalname);
+    const uniqueName = `upload-${crypto.randomUUID()}-${safeName}`;
     cb(null, uniqueName);
   },
 });
@@ -47,6 +53,8 @@ const upload = multer({
 });
 
 const anonymizeFile = async (req, res) => {
+  let settled = false;
+
   const cleanupTempFile = () => {
     if (req.file && req.file.path) {
       fs.unlink(req.file.path, (err) => {
@@ -54,6 +62,15 @@ const anonymizeFile = async (req, res) => {
           console.error("Failed to clean up temp file:", err);
         }
       });
+    }
+  };
+
+  const failRequest = (status, errorMessage) => {
+    if (settled) return;
+    settled = true;
+    cleanupTempFile();
+    if (!res.headersSent) {
+      res.status(status).json({ error: errorMessage });
     }
   };
 
@@ -89,17 +106,9 @@ const anonymizeFile = async (req, res) => {
 
     const transferList = [arrayBuffer];
 
-    worker.postMessage(
-      {
-        fileBuffer: fileBuffer,
-        walletAddress,
-        generatePreview,
-        originalFileName: req.file.originalname,
-      },
-      transferList
-    );
-
     worker.on("message", (result) => {
+      if (settled) return;
+      settled = true;
       cleanupTempFile();
 
       if (!result.success) {
@@ -110,6 +119,7 @@ const anonymizeFile = async (req, res) => {
       }
 
       const { outputBuffer, previewBuffer, outputMimeType, originalFileName } = result;
+      const safeOriginal = sanitizeFileName(originalFileName);
 
       if (generatePreview && previewBuffer) {
         return res.json({
@@ -118,19 +128,19 @@ const anonymizeFile = async (req, res) => {
           files: {
             main: {
               data: Buffer.from(outputBuffer).toString("base64"),
-              filename: `anonymized_${originalFileName}`,
+              filename: `anonymized_${safeOriginal}`,
               contentType: outputMimeType,
             },
             preview: {
               data: Buffer.from(previewBuffer).toString("base64"),
-              filename: `preview_${originalFileName}`,
+              filename: `preview_${safeOriginal}`,
               contentType: outputMimeType,
             },
           },
         });
       }
 
-      const filename = `phi_anonymized_${originalFileName}`;
+      const filename = `phi_anonymized_${safeOriginal}`;
       const buffer = Buffer.from(outputBuffer);
 
       res.setHeader("Content-Type", outputMimeType);
@@ -141,32 +151,39 @@ const anonymizeFile = async (req, res) => {
     });
 
     worker.on("error", (err) => {
-      cleanupTempFile();
       console.error("Worker thread error:", err);
-      res.status(500).json({
-        error: "Internal server error occurred while processing the file.",
-      });
+      failRequest(500, "Internal server error occurred while processing the file.");
     });
 
     worker.on("exit", (code) => {
       if (code !== 0) {
         console.error(new Error(`Worker stopped with exit code ${code}`));
       }
+      if (!settled) {
+        failRequest(500, "Internal server error occurred while processing the file.");
+      }
     });
+
+    worker.postMessage(
+      {
+        fileBuffer: fileBuffer,
+        walletAddress,
+        generatePreview,
+        originalFileName: req.file.originalname,
+      },
+      transferList
+    );
   } catch (error) {
-    cleanupTempFile();
     console.error("Error processing file:", error);
 
     if (error.message.includes("Only")) {
-      return res.status(400).json({
-        error:
-          "Invalid file type. Please upload a supported spreadsheet file (.xlsx, .xls, .csv, .ods, .tsv, .xlsm, .xlsb).",
-      });
+      return failRequest(
+        400,
+        "Invalid file type. Please upload a supported spreadsheet file (.xlsx, .xls, .csv, .ods, .tsv, .xlsm, .xlsb)."
+      );
     }
 
-    res.status(500).json({
-      error: "Internal server error occurred while processing the file.",
-    });
+    failRequest(500, "Internal server error occurred while processing the file.");
   }
 };
 
@@ -187,5 +204,6 @@ const extractFileContent = async (workbook, originalFileName, datasetTitle = "")
 
 module.exports = {
   anonymizeFile,
+  sanitizeFileName,
   upload,
 };
