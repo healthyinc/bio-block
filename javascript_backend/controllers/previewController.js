@@ -1,6 +1,12 @@
+const path = require("path");
 const axios = require("axios");
 const FormData = require("form-data");
 const XLSX = require("xlsx");
+
+const sanitizePreviewFileName = (name, fallback = "document.pdf") => {
+  const base = path.basename(String(name || fallback));
+  return base.replace(/["\r\n/\\]/g, "_") || fallback;
+};
 
 // Get the Python backend URL from environment variables, with a fallback
 const PYTHON_BACKEND_URL = process.env.REACT_APP_PYTHON_BACKEND_URL || "http://localhost:3002";
@@ -75,20 +81,34 @@ exports.getSpreadsheetPreview = async (req, res) => {
     return res.status(400).json({ message: "No file uploaded." });
   }
 
+  let workbook;
   try {
-    // Parse the spreadsheet file
-    const workbook = XLSX.read(req.file.buffer, {
+    workbook = XLSX.read(req.file.buffer, {
       type: "buffer",
       cellDates: true,
       cellNF: false,
       cellText: false,
     });
+  } catch (error) {
+    console.error("Error parsing spreadsheet for preview:", error.message);
+    return res.status(400).json({ message: "Invalid or unreadable spreadsheet file." });
+  }
 
-    // Get the first sheet
+  try {
     const firstSheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[firstSheetName];
+    if (!firstSheetName) {
+      return res.json({
+        fileName: req.file.originalname,
+        headers: [],
+        data: [],
+        totalRows: 0,
+        previewRows: 0,
+        sheetName: null,
+        message: "Preview showing first 0 of 0 rows (0.0%)",
+      });
+    }
 
-    // Convert to JSON with headers in first row
+    const worksheet = workbook.Sheets[firstSheetName];
     const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
 
     if (jsonData.length === 0) {
@@ -99,19 +119,19 @@ exports.getSpreadsheetPreview = async (req, res) => {
         totalRows: 0,
         previewRows: 0,
         sheetName: firstSheetName,
+        message: "Preview showing first 0 of 0 rows (0.0%)",
       });
     }
 
-    // Get headers from first row
     const headers = jsonData[0] || [];
     const dataRows = jsonData.slice(1) || [];
 
-    // Calculate 5% of rows (minimum 5 rows, maximum 50 rows)
+    // Cap preview rows to available rows (5% of rows, min 5 when >=5 rows exist, max 50)
     const totalRows = dataRows.length;
-    const previewRows = Math.max(5, Math.min(50, Math.ceil(totalRows * 0.05)));
-
-    // Extract first 5% of data for preview
+    const previewRows =
+      totalRows === 0 ? 0 : Math.min(totalRows, Math.max(5, Math.ceil(totalRows * 0.05)));
     const previewData = dataRows.slice(0, previewRows);
+    const percentage = totalRows === 0 ? "0.0" : ((previewRows / totalRows) * 100).toFixed(1);
 
     return res.json({
       fileName: req.file.originalname,
@@ -120,7 +140,7 @@ exports.getSpreadsheetPreview = async (req, res) => {
       totalRows: totalRows,
       previewRows: previewRows,
       sheetName: firstSheetName,
-      message: `Preview showing first ${previewRows} of ${totalRows} rows (${((previewRows / totalRows) * 100).toFixed(1)}%)`,
+      message: `Preview showing first ${previewRows} of ${totalRows} rows (${percentage}%)`,
     });
   } catch (error) {
     console.error("Error generating spreadsheet preview:", error.message);
@@ -134,10 +154,11 @@ exports.getPdfPreview = async (req, res) => {
   }
 
   try {
+    const safeName = sanitizePreviewFileName(req.file.originalname, "document.pdf");
     // For PDF preview, we simply return the PDF file as-is for browser display
     // The browser will handle rendering it in an iframe or embed tag
     res.set("Content-Type", "application/pdf");
-    res.set("Content-Disposition", `inline; filename="${req.file.originalname}"`);
+    res.set("Content-Disposition", `inline; filename="${safeName}"`);
     res.send(req.file.buffer);
   } catch (error) {
     console.error("Error generating PDF preview:", error.message);
