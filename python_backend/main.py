@@ -310,6 +310,11 @@ class FilterRequest(BaseModel):
     filters: Dict[str, Any] = Field(..., min_length=1)
     n_results: Optional[int] = Field(default=10, ge=1, le=100)
     
+class SearchWithFilterRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    filters: Optional[Dict[str, Any]] = {}
+    n_results: int = Field(default=5, ge=1, le=100)
+
 # Add new request model for enhanced storage
 class StoreWithContentRequest(BaseModel):
     summary: str
@@ -1339,7 +1344,7 @@ async def filter_data(request: FilterRequest):
         raise HTTPException(status_code=500, detail=f"Failed to filter data: {str(e)}")
 
 @app.post("/search_with_filter")
-async def search_with_filter(request: Dict[str, Any]):
+async def search_with_filter(request: SearchWithFilterRequest):
     """
     Combined semantic search with metadata filtering
     Request body should contain:
@@ -1348,14 +1353,11 @@ async def search_with_filter(request: Dict[str, Any]):
     - n_results: number of results (optional, default 5)
     """
     try:
-        query = request.get("query")
-        filters = request.get("filters", {})
-        n_results = request.get("n_results", 5)
+        query = request.query
+        filters = request.filters or {}
+        n_results = request.n_results
         
         print(f"Search with filter - Query: {query}, Filters: {filters}")  
-        
-        if not query:
-            raise HTTPException(status_code=400, detail="Query is required")
      
         search_kwargs = {
             "query_texts": [query],
@@ -1363,13 +1365,15 @@ async def search_with_filter(request: Dict[str, Any]):
             "include": ["documents", "metadatas", "distances"]
         }
         
-        if filters:
-         
-            if len(filters) > 1:
-                and_conditions = [{key: value} for key, value in filters.items() if value]
-                search_kwargs["where"] = {"$and": and_conditions}
-            else:
-                search_kwargs["where"] = filters
+        # Blank values mean "no filter on this field". Chroma's $and needs
+        # at least two conditions, so a single one is passed on its own.
+        conditions = [
+            {key: value} for key, value in filters.items() if value not in (None, "")
+        ]
+        if len(conditions) > 1:
+            search_kwargs["where"] = {"$and": conditions}
+        elif conditions:
+            search_kwargs["where"] = conditions[0]
         
         search_results = metadata_collection.query(**search_kwargs)
         
