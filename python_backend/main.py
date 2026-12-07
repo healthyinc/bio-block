@@ -309,11 +309,13 @@ class BM25SearchRequest(BaseModel):
 class FilterRequest(BaseModel):
     filters: Dict[str, Any] = Field(..., min_length=1)
     n_results: Optional[int] = Field(default=10, ge=1, le=100)
-    
+
+
 class SearchWithFilterRequest(BaseModel):
     query: str = Field(..., min_length=1)
     filters: Optional[Dict[str, Any]] = {}
     n_results: int = Field(default=5, ge=1, le=100)
+
 
 # Add new request model for enhanced storage
 class StoreWithContentRequest(BaseModel):
