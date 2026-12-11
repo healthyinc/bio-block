@@ -1,0 +1,3 @@
+# AI assistance disclosure
+
+This local prototype, tests, experimental tooling and notes were implemented with substantial Codex assistance. The test and benchmark records were produced by executing the code. Independent human review and browser verification have not occurred in this workspace. Alaska's project listing provides an AI-Developed disclosure option. Its ethical use policy asks applicants to understand and test AI-assisted code and write their own research reports. The local findings and review outlines are working material for the applicant's own assessment and writing. [Project listing](https://github.com/uaanchorage/GSoC) [Alaska AI-use policy](https://github.com/uaanchorage/GSoC/blob/main/Acceptable-and-Ethical-AI-Use-Policy.md)
