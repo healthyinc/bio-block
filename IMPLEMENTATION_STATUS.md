@@ -4,14 +4,15 @@ The prototype bundle was recovered locally and integrated on
 `research/authenticated-streaming-prototype` at fetched upstream revision
 `d10a950a30fecd7830bb32adb3ed9a05ef7acc31`. Its implementation status, integration
 plan, and security test matrix supplied the work plan for this checkout.
-The live upstream `dev` ref reported the same commit.
+The upstream `dev` ref matched that commit at the time of the baseline check.
 
 - AES-256-GCM archive encryption, decryption and selective reads are available
   in the Next.js utility tree. Adapters cover sequential BYOB input, exact
   HTTP range retrieval, Blob reads and backpressured WritableStream output.
-- Strict TypeScript compilation passed. Node 24.13.0 passed 44 core tests and
-  the real HTTP loopback test. Emitted codec and adapter coverage was 100%
-  lines and 93.43% branches. The Next.js project TypeScript check passed.
+- Strict TypeScript compilation passed. The refreshed suite passed 53 core tests
+  and one separate live HTTP loopback test. V8 reported 100% line and 96.08%
+  branch coverage across the emitted codec and adapters. The Next.js project
+  TypeScript check passed in the earlier checkout review.
 - The legacy CryptoJS baseline verified 10 and 100 MiB fixtures. The transferred
   disk-backed Node matrix verified 1, 2 and 5 GiB with four chunk sizes. The
   controlled Node experiments compare staged output with incremental writes.
@@ -21,7 +22,8 @@ The live upstream `dev` ref reported the same commit.
   process-tree scope. Absolute browser memory exceeded that threshold.
 - The GitHub Actions workflow pins dependencies via the lockfile and runs
   Node, HTTP, native baseline, and Chromium smoke cases. It supports a larger
-  browser run by manual dispatch. The workflow passed actionlint locally.
+  browser run by manual dispatch and runs on pushes to the research branch.
+  The workflow passed actionlint in the earlier checkout review.
 
 WebKit 26 passed in-memory codec and authenticated range checks in the pinned
 Playwright container. Its OPFS writable API is unavailable in that build.

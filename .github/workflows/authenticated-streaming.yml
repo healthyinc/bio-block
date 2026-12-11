@@ -1,5 +1,8 @@
 name: Authenticated streaming prototype
 on:
+  push:
+    branches:
+      - research/authenticated-streaming-prototype
   pull_request:
     paths:
       - "nextjs-frontend/lib/authenticated-streaming/**"

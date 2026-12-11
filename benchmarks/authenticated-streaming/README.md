@@ -56,7 +56,7 @@ The sequential adapter in `byte-stream.ts` accepts a readable byte stream and an
 
 To resume a matrix, run `python3 matrix.py smoke /tmp/bio-smoke-matrix.jsonl` from this directory. The `control` profile targets five repetitions per B1/B2 and size. The `disk` profile runs 1, 2 and 5 GiB across 256 KiB, 1 MiB, 4 MiB and 8 MiB chunks. Set `TMPDIR` to an existing disk-backed directory with at least 11 GiB available and keep its results separate from tmpfs measurements. The runner counts successful records for each selected configuration, appends missing results and stops at the first failure.
 
-On GitHub Actions, the workflow can be dispatched with a Chromium synthetic size of 10, 100, 1024, 2048, or 5120 MiB. Pull requests use the 10 MiB smoke case. The job uploads JSONL observations when available. Run `python3 browser-memory.py browser-results.jsonl` to summarize process tree, renderer and heap samples. The analyzer reports unavailable or incomplete samples explicitly.
+On GitHub Actions, the workflow can be dispatched with a Chromium synthetic size of 10, 100, 1024, 2048, or 5120 MiB. Pull requests matching the workflow's path filters and pushes to the research branch use the 10 MiB smoke case. The job uploads JSONL observations when available. Run `python3 browser-memory.py browser-results.jsonl` to summarize process tree, renderer and heap samples. The analyzer reports unavailable or incomplete samples explicitly.
 
 ## Reproduce the comparative research
 

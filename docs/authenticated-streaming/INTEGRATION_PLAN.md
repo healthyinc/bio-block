@@ -1,6 +1,6 @@
 # Integration plan
 
-First validate the prototype in Chromium and pin Bio-Block's dev revision. Trace buyer and seller paths before changing stored formats. Review the custom framing independently, then decide between this format and a reviewed streaming construction. Version the storage and client integration, keep legacy decoding behind explicit format selection, and design per-dataset key wrapping and trusted archive identity lookup before adopting it. The prototype deliberately keeps its key session-local.
+The automated Chromium checks are recorded alongside the pinned development baseline. Independently reproduce a browser smoke run and confirm the integration base before changing the marketplace. Trace buyer and seller paths before changing stored formats. Review the custom framing independently, then decide between this format and a reviewed streaming construction. Version the storage and client integration, keep legacy decoding behind explicit format selection, and design per-dataset key wrapping and trusted archive identity lookup before adopting it. The prototype deliberately keeps its key session-local.
 
 | Concern     | Single encrypted archive                                   | Segments and authenticated manifest                                 |
 | ----------- | ---------------------------------------------------------- | ------------------------------------------------------------------- |
