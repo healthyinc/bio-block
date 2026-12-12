@@ -1,0 +1,18 @@
+{
+  "name": "bio-block-streaming-research",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.cjs",
+    "check": "node build.cjs --check",
+    "test": "node --test core.test.mjs",
+    "test:http": "node --test http.test.mjs",
+    "coverage": "node --test --test-isolation=none --experimental-test-coverage --test-coverage-include='**/build/nextjs-frontend/lib/authenticated-streaming/*.js' core.test.mjs",
+    "browser": "node browser.mjs"
+  },
+  "devDependencies": {
+    "crypto-js": "4.2.0",
+    "playwright": "1.58.2",
+    "typescript": "5.9.3"
+  }
+}

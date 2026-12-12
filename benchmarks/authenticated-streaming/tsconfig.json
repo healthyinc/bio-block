@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "strict": true,
+    "lib": ["ES2022", "DOM"],
+    "outDir": "build"
+  },
+  "include": ["../../nextjs-frontend/lib/authenticated-streaming/*.ts", "synthetic.ts"]
+}

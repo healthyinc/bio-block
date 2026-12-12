@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Bio-Block streaming prototype</title>
+<style>
+body { margin: 3rem auto; padding: 0 1rem; max-width: 48rem; font: 1rem/1.5 system-ui; }
+label { display: block; margin: .75rem 0; }
+button { margin: .25rem 0; }
+pre { white-space: pre-wrap; }
+</style>
+<h1>Authenticated streaming</h1>
+<p>Archives and decrypted files stay in this browser’s private storage. Keep this tab open to retain the decryption key.</p>
+<label>Local file <input id="file" type="file"></label>
+<label>Synthetic size in MiB <input id="size" type="number" min="0" max="8192" value="10"></label>
+<label>Chunk size <select id="chunk"><option>256</option><option selected>1024</option><option>4096</option><option>8192</option></select> KiB</label>
+<button id="encrypt">Encrypt</button>
+<button id="decrypt">Verify and decrypt</button>
+<label>Range offset <input id="offset" type="number" min="0" value="0"></label>
+<label>Range length <input id="length" type="number" min="0" value="4096"></label>
+<button id="range">Verify range</button>
+<button id="cancel">Cancel</button>
+<button id="clean">Delete demo files</button>
+<button id="export">Export results</button>
+<pre id="status" role="status"></pre>
+<script type="module">
+import { blobSource, decrypt, decryptRange, encrypt, writableSink } from './build/nextjs-frontend/lib/authenticated-streaming/index.js';
+import { synthetic } from './build/benchmarks/authenticated-streaming/synthetic.js';
+
+const element = id => document.getElementById(id);
+const directoryName = 'bio-stream-' + crypto.randomUUID();
+const results = [];
+let context;
+let controller;
+let directory;
+
+async function sink(name) {
+  const file = await directory.getFileHandle(name, { create: true });
+  return writableSink(await file.createWritable());
+}
+
+async function archive() {
+  const file = await directory.getFileHandle('archive');
+  return blobSource(await file.getFile());
+}
+
+function verifyWrites(destination, source, start, length) {
+  let offset = start;
+  return {
+    ...destination,
+    async write(bytes, signal) {
+      const expected = await source.read(offset, bytes.length, signal);
+      if (bytes.some((byte, index) => byte !== expected[index])) throw new Error('Plaintext mismatch');
+      await destination.write(bytes, signal);
+      offset += bytes.length;
+    },
+    async commit() {
+      if (offset - start !== length) throw new Error('Unexpected plaintext length');
+      await destination.commit();
+    },
+  };
+}
+
+function operation(id, run) {
+  element(id).onclick = async () => {
+    if (controller) return;
+    controller = new AbortController();
+    const start = performance.now();
+    let bytes = 0;
+    let firstOutputMs;
+    const options = {
+      signal: controller.signal,
+      progress(value) {
+        bytes = value;
+        firstOutputMs ??= performance.now() - start;
+        element('status').textContent = value.toLocaleString() + ' plaintext bytes processed';
+      },
+    };
+    try {
+      directory ??= await (await navigator.storage.getDirectory()).getDirectoryHandle(directoryName, { create: true });
+      const result = await run(options);
+      const ms = performance.now() - start;
+      const record = { operation: id, bytes, ms, firstChunkMs: firstOutputMs,
+        mibPerSecond: bytes / 2 ** 20 / (ms / 1000), browserMemory: null, ...result };
+      results.push(record);
+      element('status').textContent = JSON.stringify(record, null, 2);
+    } catch (error) {
+      element('status').textContent = JSON.stringify({ operation: id, error: String(error) });
+    } finally {
+      controller = undefined;
+    }
+  };
+}
+
+operation('encrypt', async options => {
+  const file = element('file').files[0];
+  const input = file ? blobSource(file) : synthetic(element('size').valueAsNumber * 2 ** 20);
+  const { key, id, archiveBytes, peakFrameBytes } =
+    await encrypt(input, await sink('archive'), Number(element('chunk').value) * 1024, options);
+  context = { key, id, input };
+  return { committed: true, archiveBytes, peakFrameBytes };
+});
+
+operation('decrypt', async options => {
+  if (!context) throw new Error('Encrypt a file in this tab first');
+  const encrypted = await archive();
+  const verifiedSink = verifyWrites(await sink('plaintext'), context.input, 0, context.input.size);
+  const { peakFrameBytes, retrievedBytes } = await decrypt(encrypted, verifiedSink, context.key,
+    { ...options, expectedId: context.id });
+  return { completeArchiveVerified: true, roundTripVerified: true, peakFrameBytes, retrievedBytes };
+});
+
+operation('range', async options => {
+  if (!context) throw new Error('Encrypt a file in this tab first');
+  const offset = element('offset').valueAsNumber;
+  const length = element('length').valueAsNumber;
+  const encrypted = await archive();
+  const verifiedSink = verifyWrites(await sink('range'), context.input, offset, length);
+  const { peakFrameBytes, retrievedBytes, reads } = await decryptRange(encrypted, verifiedSink,
+    context.key, offset, length, { ...options, expectedId: context.id });
+  return { requestedRangeVerified: true, peakFrameBytes, retrievedBytes, reads };
+});
+element('cancel').onclick = () => controller?.abort();
+operation('clean', async () => {
+  await (await navigator.storage.getDirectory()).removeEntry(directoryName, { recursive: true });
+  context = directory = undefined;
+  return { deleted: true };
+});
+element('export').onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(results, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'bio-stream-results.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+</script>
+</html>
