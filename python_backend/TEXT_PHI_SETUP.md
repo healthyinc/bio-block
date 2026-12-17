@@ -7,11 +7,11 @@ clinical-text service in `services/text_anonymization.py`.
 
 ## Install
 
-Install all backend dependencies from the pinned requirements file:
+Install all backend dependencies with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 cd python_backend
-python -m pip install -r requirements.txt
+uv sync
 ```
 
 The requirements file installs the CPU-compatible `en_core_web_sm` 3.8.0 wheel
@@ -28,7 +28,7 @@ python -m pip install "https://github.com/explosion/spacy-models/releases/downlo
 Verify that the trained NER component loads before starting the API:
 
 ```bash
-python -c "import spacy; assert 'ner' in spacy.load('en_core_web_sm').pipe_names"
+uv run python -c "import spacy; assert 'ner' in spacy.load('en_core_web_sm').pipe_names"
 ```
 
 ## Configuration

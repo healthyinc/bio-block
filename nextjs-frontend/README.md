@@ -51,8 +51,8 @@ npm install && npm start        # http://localhost:3001
 
 # Terminal 2 — Python Backend (search, metadata, advanced anonymization)
 cd ../python_backend
-pip install -r requirements.txt
-python main.py                  # http://localhost:3002
+uv sync
+uv run python main.py           # http://localhost:3002
 
 # Terminal 3 — Next.js Frontend
 cd ../nextjs-frontend
