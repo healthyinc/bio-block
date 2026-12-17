@@ -55,7 +55,9 @@ healthy/
 │   └── package.json
 ├── python_backend/           # FastAPI service
 │   ├── main.py               # ChromaDB, search endpoints, and image PHI anonymization
-│   ├── requirements.txt
+│   ├── requirements.txt      # Dependency list, also read by uv
+│   ├── pyproject.toml        # uv project settings
+│   ├── uv.lock               # Locked package versions
 │   ├── vercel.json           # Vercel deployment config
 │   ├── tests/                # Python API test suite
 │   │   ├── test_api.py       # Comprehensive API tests with unittest
@@ -111,7 +113,7 @@ healthy/
 ### Prerequisites
 
 - Node.js (v14+)
-- Python (v3.8+)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (installs Python 3.11 for you if needed)
 - MetaMask or Ethereum wallet
 - Git
 
@@ -129,9 +131,7 @@ healthy/
    ```bash
    # Python backend
    cd python_backend
-   pip install -r requirements.txt
-   # en_core_web_sm 3.8.0 is pinned in requirements.txt for clinical text NER.
-   python -m spacy download en_core_web_lg
+   uv sync   # creates .venv with the locked packages and spaCy models
 
    # JavaScript backend
    cd ../javascript_backend
@@ -157,7 +157,7 @@ healthy/
 
    ```bash
    # Terminal 1: Python backend
-   cd python_backend && uvicorn main:app --reload --port 3002
+   cd python_backend && uv run uvicorn main:app --reload --port 3002
 
    # Terminal 2: JavaScript backend
    cd javascript_backend && node server.js
@@ -251,8 +251,8 @@ Bio-Block includes comprehensive test suites for both backend services:
 ### Running Tests
 
 ```bash
-# Python backend tests (6 tests)
-cd python_backend && python tests/test_api.py
+# Python backend tests
+cd python_backend && uv run pytest -q
 
 # JavaScript backend tests (3 tests)
 cd javascript_backend && npm test
