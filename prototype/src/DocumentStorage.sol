@@ -8,13 +8,29 @@ contract DocumentStorage {
     event DocumentPurchased(address indexed buyer, address indexed seller, string ipfsHash, uint256 amount);
 
     event WithdrawalSuccess(address indexed user, uint256 amount);
+    event LeaseDurationSet(address indexed owner, string ipfsHash, uint256 duration);
+    event LeaseUpdated(address indexed buyer, string ipfsHash, uint256 expiresAt);
+    event LeaseRevoked(address indexed owner, address indexed buyer, string ipfsHash, uint256 refund);
     
     mapping(address => string[]) private userDocuments;
     mapping(bytes32 => uint256) public documentPrices;
     mapping(bytes32 => string) public documentMetadata;
     mapping(bytes32 => address) public documentOwners;
     mapping(address => uint256) public earnings;
-    mapping(string => mapping(address => bool)) public hasPurchased;
+    // paid and totalDuration are summed over renewals, so a refund uses the average rate
+    struct Lease {
+        uint128 paid;
+        uint64 totalDuration;
+        uint64 expiresAt; // 0 means no expiry
+    }
+    mapping(string => mapping(address => Lease)) public leases;
+    // one slot per document. delete waits until no timed lease is left or the latest one has expired
+    struct DocLeases {
+        uint64 duration; // 0 means purchases never expire
+        uint64 open;
+        uint64 lastExpiry;
+    }
+    mapping(bytes32 => DocLeases) public docLeases;
     
     function storeDocument(string memory ipfsHash, uint256 price, string memory metadata) public {
         require(bytes(ipfsHash).length > 0, "Invalid IPFS hash");
@@ -42,6 +58,8 @@ contract DocumentStorage {
         bytes32 docId = keccak256(bytes(ipfsHash));
         require(documentOwners[docId] != address(0), "Document does not exist");
         require(documentOwners[docId] == msg.sender, "Only owner can delete");
+        DocLeases storage d = docLeases[docId];
+        require(d.open == 0 || d.lastExpiry <= block.timestamp, "Leases still active");
 
         // Remove from userDocuments array
         string[] storage docs = userDocuments[msg.sender];
@@ -56,6 +74,7 @@ contract DocumentStorage {
         documentOwners[docId] = address(0);
         documentPrices[docId] = 0;
         documentMetadata[docId] = "";
+        d.duration = 0; // keep the counts, an old buyer's expired lease is reused if the hash is listed again
         emit DocumentDeleted(msg.sender, ipfsHash);
     }
 
@@ -67,13 +86,43 @@ contract DocumentStorage {
 
         uint256 price = documentPrices[docId];
         require(msg.value == price, "Exact price required");
+        require(price <= type(uint128).max, "Price too large");
 
         earnings[owner] += price;
-        hasPurchased[ipfsHash][msg.sender] = true;
+        DocLeases storage d = docLeases[docId];
+        uint64 duration = d.duration;
+        uint128 p = uint128(price);
+        Lease storage l = leases[ipfsHash][msg.sender];
+        if (duration == 0) {
+            if (l.expiresAt != 0) d.open -= 1; // a timed lease turned permanent no longer holds up delete
+            l.paid += p;
+            l.totalDuration = 0;
+            l.expiresAt = 0;
+        } else if (l.paid > 0 && l.expiresAt == 0) {
+            l.paid += p; // already permanent, stays permanent
+        } else if (l.expiresAt > block.timestamp) {
+            l.paid += p;
+            l.totalDuration += duration;
+            l.expiresAt += duration;
+        } else {
+            if (l.paid == 0) d.open += 1; // an expired lease was already counted
+            l.paid = p;
+            l.totalDuration = duration;
+            l.expiresAt = uint64(block.timestamp) + duration;
+        }
+        if (duration != 0 && l.expiresAt > d.lastExpiry) {
+            d.lastExpiry = l.expiresAt;
+        }
         emit DocumentPurchased(msg.sender, owner, ipfsHash, price);
+        emit LeaseUpdated(msg.sender, ipfsHash, l.expiresAt);
         return true;
     }
     
+    function purchaseLease(string memory ipfsHash, uint256 expectedDuration) public payable returns (bool) {
+        require(docLeases[keccak256(bytes(ipfsHash))].duration == expectedDuration, "Terms changed");
+        return purchaseDocument(ipfsHash);
+    }
+
     function withdrawEarnings() public {
         uint256 amount = earnings[msg.sender];
         require(amount > 0, "No earnings");
@@ -91,7 +140,43 @@ contract DocumentStorage {
 
     function hasAccess(string memory ipfsHash, address user) public view returns (bool) {
         bytes32 docId = keccak256(bytes(ipfsHash));
-        return documentOwners[docId] == user || hasPurchased[ipfsHash][user];
+        return documentOwners[docId] == user || hasPurchased(ipfsHash, user);
+    }
+
+    function hasPurchased(string memory ipfsHash, address buyer) public view returns (bool) {
+        Lease storage l = leases[ipfsHash][buyer];
+        if (l.paid == 0) return false;
+        return l.expiresAt == 0 || l.expiresAt > block.timestamp;
+    }
+
+    function leaseDuration(bytes32 docId) public view returns (uint256) {
+        return docLeases[docId].duration;
+    }
+
+    function setLeaseDuration(string memory ipfsHash, uint256 duration) public {
+        bytes32 docId = keccak256(bytes(ipfsHash));
+        require(documentOwners[docId] == msg.sender, "Only owner can set duration");
+        require(duration <= type(uint64).max / 2, "Duration too large");
+        docLeases[docId].duration = uint64(duration);
+        emit LeaseDurationSet(msg.sender, ipfsHash, duration);
+    }
+
+    function revokeLease(string memory ipfsHash, address buyer) public {
+        bytes32 docId = keccak256(bytes(ipfsHash));
+        require(documentOwners[docId] == msg.sender, "Only owner can revoke");
+        Lease storage l = leases[ipfsHash][buyer];
+        require(l.paid > 0 && l.expiresAt != 0, "No timed lease");
+        // an expired lease is just cleared with no refund, so it stops holding up delete
+        uint256 refund = 0;
+        if (l.expiresAt > block.timestamp) {
+            refund = (uint256(l.paid) * (l.expiresAt - block.timestamp)) / l.totalDuration;
+        }
+        require(earnings[msg.sender] >= refund, "Owner balance too low");
+        delete leases[ipfsHash][buyer];
+        docLeases[docId].open -= 1;
+        earnings[msg.sender] -= refund;
+        earnings[buyer] += refund;
+        emit LeaseRevoked(msg.sender, buyer, ipfsHash, refund);
     }
 
     function getDocuments(address user) public view returns (string[] memory) {
