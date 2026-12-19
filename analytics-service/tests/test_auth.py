@@ -3,10 +3,13 @@ import importlib
 import time
 from unittest import mock
 
+import sqlite3
+
 import pytest
 
 # conftest.py sets APP_ENV=test before we get here, so this import is safe.
 from app.auth.eip712 import clear_nonces, verify_signature
+from app.auth.nonce_store import SQLiteNonceStore, set_nonce_store
 
 WALLET = "0x1234567890abcdef1234567890abcdef12345678"
 
@@ -83,3 +86,26 @@ class TestProductionGuard:
         assert mod.APP_ENV in mod._SAFE_ENVS
         clear_nonces()
         assert verify_signature(WALLET, "QmCID", "0xsig", int(time.time()), 777, "hash")
+
+
+class TestSharedNonceStore:
+
+    def test_replay_rejected_after_restart(self, tmp_path):
+        path = tmp_path / "shared.db"
+        ts = int(time.time())
+        set_nonce_store(SQLiteNonceStore(path))
+        assert verify_signature(WALLET, "QmCID", "0xsig", ts, 314, "hash")
+        # "Restart" (or another worker): a brand-new store on the same file
+        set_nonce_store(SQLiteNonceStore(path))
+        assert not verify_signature(WALLET, "QmCID", "0xsig", ts, 314, "hash")
+
+    def test_store_error_fails_closed(self):
+        class BrokenStore:
+            def claim(self, *args):
+                raise sqlite3.OperationalError("database is locked")
+
+            def clear(self, wallet=None):
+                pass
+
+        set_nonce_store(BrokenStore())
+        assert not verify_signature(WALLET, "QmCID", "0xsig", int(time.time()), 315, "hash")

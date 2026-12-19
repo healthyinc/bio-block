@@ -10,7 +10,16 @@ import pytest
 import pandas as pd
 from httpx import AsyncClient, ASGITransport
 
+from app.auth.nonce_store import SQLiteNonceStore, set_nonce_store
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _isolated_nonce_store(tmp_path):
+    """Each test gets its own nonce DB in a temp folder, never in the repo."""
+    set_nonce_store(SQLiteNonceStore(tmp_path / "nonces.db"))
+    yield
+    set_nonce_store(None)
 
 
 @pytest.fixture

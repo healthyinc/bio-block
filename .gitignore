@@ -191,3 +191,6 @@ python_backend/evaluations/reports/*.local.json
 python_backend/.venv-models-cuda/
 python_backend/benchmarks/results/
 python_backend/evaluations/diagnostics/
+
+# analytics-service EIP-712 nonce store (SQLite + WAL files)
+analytics-service/nonce_store.db*

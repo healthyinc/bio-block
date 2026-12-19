@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import time
-from typing import Dict, Optional, Set
+from typing import Optional
+
+from app.auth.nonce_store import get_nonce_store
 
 try:
     from web3 import Web3
@@ -39,9 +42,6 @@ EIP712_TYPES = {
 
 EIP712_DOMAIN = {"name": "BioBlockAnalytics", "version": "1"}
 
-# In production, back this with Redis to persist across restarts
-_used_nonces: Dict[str, Set[int]] = {}
-
 # Minimal ABI — only the one read we need.
 # Solidity mapping: hasPurchased(string ipfsHash, address buyer)
 DOCUMENT_STORAGE_ABI = [
@@ -73,11 +73,12 @@ def verify_signature(
 
     Checks (in order):
       1. Timestamp within the 5-minute expiry window.
-      2. Nonce not reused by this wallet.
-      3. Recovered signer matches the claimed wallet address.
-      4. Wallet has purchased the dataset on-chain (hasPurchased mapping).
+      2. Recovered signer matches the claimed wallet address.
+      3. Wallet has purchased the dataset on-chain (hasPurchased mapping).
+      4. Nonce claimed in the shared nonce store, atomically and only after
+         every check above passed, so a replay is rejected by every worker.
 
-    In test/development environments (``APP_ENV``), steps 3-4 are skipped
+    In test/development environments (``APP_ENV``), steps 2-3 are skipped
     so tests can run without ``web3.py``.  In production the full
     verification pipeline is enforced.
     """
@@ -86,11 +87,7 @@ def verify_signature(
     if abs(time.time() - timestamp) > SIGNATURE_EXPIRY_SECONDS:
         return False
 
-    # ── Replay protection (all environments) ───────────────────────────
     wallet_key = wallet_address.lower()
-    wallet_nonces = _used_nonces.setdefault(wallet_key, set())
-    if nonce in wallet_nonces:
-        return False
 
     # ── Environment gate ───────────────────────────────────────────────
     if APP_ENV in _SAFE_ENVS:
@@ -98,8 +95,7 @@ def verify_signature(
             "APP_ENV=%s — skipping crypto verification (non-production)",
             APP_ENV,
         )
-        wallet_nonces.add(nonce)
-        return True
+        return _claim_nonce(wallet_key, nonce, timestamp)
 
     if w3 is None:
         if Web3 is None:
@@ -150,14 +146,22 @@ def verify_signature(
     if not purchased:
         return False
 
-    wallet_nonces.add(nonce)
-    return True
+    # Every check passed: only now is the nonce used up.
+    return _claim_nonce(wallet_key, nonce, timestamp)
+
+
+def _claim_nonce(wallet_key: str, nonce: int, timestamp: int) -> bool:
+    """Atomically mark the nonce as used; False if it was already used."""
+    try:
+        return get_nonce_store().claim(
+            wallet_key, nonce, timestamp + SIGNATURE_EXPIRY_SECONDS
+        )
+    except sqlite3.Error:
+        logger.exception("Nonce store unavailable, rejecting request (fail closed)")
+        return False
 
 
 def clear_nonces(wallet_address: Optional[str] = None) -> None:
     """Clear stored nonces for a wallet (or all wallets)."""
-    if wallet_address:
-        _used_nonces.pop(wallet_address.lower(), None)
-    else:
-        _used_nonces.clear()
+    get_nonce_store().clear(wallet_address)
 
