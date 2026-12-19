@@ -1,5 +1,6 @@
 """Tests for the EIP-712 auth FastAPI dependency."""
 
+import hashlib
 import time
 
 import pytest
@@ -9,6 +10,7 @@ from httpx import AsyncClient, ASGITransport
 from app.auth.eip712 import clear_nonces
 from app.auth.rate_limiter import rate_limiter
 from app.main import app
+from tests.signing import HashingClient
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +44,7 @@ def sample_csv():
 async def client():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
+        yield HashingClient(c)
 
 
 class TestAuthDependency:
@@ -141,3 +143,67 @@ class TestRateLimitIntegration:
             files={"file": ("data.csv", sample_csv, "text/csv")},
         )
         assert resp.status_code == 429
+
+
+@pytest_asyncio.fixture
+async def raw_client():
+    """Plain client: sends request_hash exactly as given (no auto-hashing)."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+class TestRequestHashBinding:
+    """request_hash must be the SHA-256 of the uploaded file."""
+
+    @pytest.mark.asyncio
+    async def test_wrong_hash_returns_401(self, raw_client, valid_form_data, sample_csv):
+        valid_form_data["request_hash"] = "0" * 64
+        resp = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", sample_csv, "text/csv")},
+        )
+        assert resp.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_swapped_file_returns_401(self, raw_client, valid_form_data, sample_csv):
+        # Signed for one file, but a different file is uploaded
+        signed_for = b"age,glucose\n99,999\n98,998\n"
+        valid_form_data["request_hash"] = hashlib.sha256(signed_for).hexdigest()
+        resp = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", sample_csv, "text/csv")},
+        )
+        assert resp.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_0x_prefix_and_uppercase_accepted(self, raw_client, valid_form_data, sample_csv):
+        valid_form_data["request_hash"] = "0x" + hashlib.sha256(sample_csv).hexdigest().upper()
+        resp = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", sample_csv, "text/csv")},
+        )
+        assert resp.status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_mismatch_does_not_use_up_nonce(self, raw_client, valid_form_data, sample_csv):
+        valid_form_data["nonce"] = "7"
+        valid_form_data["request_hash"] = "0" * 64
+        bad = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", sample_csv, "text/csv")},
+        )
+        assert bad.status_code == 401
+
+        # Same nonce, correct hash: still accepted, because the bad request didn't consume it
+        valid_form_data["request_hash"] = hashlib.sha256(sample_csv).hexdigest()
+        good = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", sample_csv, "text/csv")},
+        )
+        assert good.status_code == 200
