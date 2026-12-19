@@ -12,6 +12,7 @@ export const PINATA_GATEWAY = 'https://gateway.pinata.cloud/ipfs';
 export const EIP712_DOMAIN = {
   name: 'BioBlockAnalytics',
   version: '1',
+  chainId: SEPOLIA_CHAIN_ID,
   verifyingContract: DOCUMENT_STORAGE_ADDRESS,
 };
 
