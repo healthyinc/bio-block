@@ -7,10 +7,11 @@ handlers do not need to repeat the same boilerplate.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 
-from fastapi import Form, HTTPException
+from fastapi import File, Form, HTTPException, UploadFile
 
 from app.auth.eip712 import verify_signature
 
@@ -26,6 +27,12 @@ class AuthenticatedWallet:
     nonce: int
 
 
+def _normalise_hash(value: str) -> str:
+    """Accept the hex digest with or without a 0x prefix, in any case."""
+    value = value.strip().lower()
+    return value[2:] if value.startswith("0x") else value
+
+
 async def require_eip712_auth(
     wallet_address: str = Form(..., description="Ethereum wallet address (0x…)"),
     dataset_cid: str = Form(..., description="IPFS CID of the target dataset"),
@@ -33,6 +40,7 @@ async def require_eip712_auth(
     timestamp: int = Form(..., description="Unix epoch seconds when the request was signed"),
     nonce: int = Form(..., description="Single-use nonce for replay protection"),
     request_hash: str = Form(..., description="SHA-256 hash of the request payload"),
+    file: UploadFile = File(..., description="Dataset file covered by request_hash"),
 ) -> AuthenticatedWallet:
     """FastAPI dependency that gates a route behind EIP-712 auth.
 
@@ -48,6 +56,16 @@ async def require_eip712_auth(
     Raises:
         HTTPException 401 – if any auth check fails.
     """
+
+    # ── Bind the signature to the uploaded file ────────────────────────
+    contents = await file.read()
+    await file.seek(0)  # let the route handler read the file again
+    actual_hash = hashlib.sha256(contents).hexdigest()
+    if _normalise_hash(request_hash) != actual_hash:
+        logger.warning(
+            "requestHash mismatch for wallet=%s dataset=%s", wallet_address, dataset_cid
+        )
+        raise HTTPException(status_code=401, detail="request_hash does not match uploaded file.")
 
     if not verify_signature(
         wallet_address=wallet_address,

@@ -10,6 +10,7 @@ from httpx import AsyncClient, ASGITransport
 from app.auth.eip712 import clear_nonces
 from app.auth.rate_limiter import rate_limiter
 from app.main import app
+from tests.signing import HashingClient
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +79,7 @@ def _chi_square_csv():
 async def client():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
+        yield HashingClient(c)
 
 
 class TestIndependentTTest:
