@@ -1,0 +1,11 @@
+[profile.default]
+src = "src"
+test = "test/foundry"
+out = "foundry-out"
+cache_path = "foundry-cache"
+libs = ["lib"]
+
+[invariant]
+runs = 256
+depth = 50
+fail_on_revert = false
