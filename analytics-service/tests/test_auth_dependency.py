@@ -207,3 +207,42 @@ class TestRequestHashBinding:
             files={"file": ("data.csv", sample_csv, "text/csv")},
         )
         assert good.status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_oversized_file_returns_413(self, raw_client, valid_form_data, monkeypatch):
+        import app.auth.dependencies as deps
+
+        monkeypatch.setattr(deps, "MAX_FILE_SIZE_BYTES", 16)
+        big = b"a,b\n" + b"1,2\n" * 10  # 44 bytes, over the patched 16-byte limit
+        valid_form_data["request_hash"] = hashlib.sha256(big).hexdigest()
+        resp = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", big, "text/csv")},
+        )
+        assert resp.status_code == 413
+
+    @pytest.mark.asyncio
+    async def test_oversized_file_does_not_use_up_nonce(
+        self, raw_client, valid_form_data, sample_csv, monkeypatch
+    ):
+        import app.auth.dependencies as deps
+
+        valid_form_data["nonce"] = "8"
+        big = sample_csv * 10
+        valid_form_data["request_hash"] = hashlib.sha256(big).hexdigest()
+        monkeypatch.setattr(deps, "MAX_FILE_SIZE_BYTES", len(sample_csv))
+        bad = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", big, "text/csv")},
+        )
+        assert bad.status_code == 413
+
+        valid_form_data["request_hash"] = hashlib.sha256(sample_csv).hexdigest()
+        good = await raw_client.post(
+            "/analytics/describe",
+            data=valid_form_data,
+            files={"file": ("data.csv", sample_csv, "text/csv")},
+        )
+        assert good.status_code == 200

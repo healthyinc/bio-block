@@ -15,6 +15,8 @@ from fastapi import File, Form, HTTPException, UploadFile
 
 from app.auth.eip712 import verify_signature
 
+from app.utils.csv_parser import MAX_FILE_SIZE_BYTES
+
 logger = logging.getLogger(__name__)
 
 
@@ -26,6 +28,26 @@ class AuthenticatedWallet:
     dataset_cid: str
     nonce: int
 
+_HASH_CHUNK_BYTES = 1024 * 1024  # 1 MB
+
+def _too_large() -> HTTPException:
+    limit_mb = MAX_FILE_SIZE_BYTES // (1024 * 1024)
+    return HTTPException(status_code=413, detail=f"File is larger than {limit_mb}MB.")
+
+
+async def _sha256_of_upload(file: UploadFile) -> str:
+    """Hash the upload in chunks, stopping as soon as it exceeds the size limit."""
+    if file.size is not None and file.size > MAX_FILE_SIZE_BYTES:
+        raise _too_large()
+    digest = hashlib.sha256()
+    total = 0
+    while chunk := await file.read(_HASH_CHUNK_BYTES):
+        total += len(chunk)
+        if total > MAX_FILE_SIZE_BYTES:
+            raise _too_large()
+        digest.update(chunk)
+    await file.seek(0)  # let the route handler read the file again
+    return digest.hexdigest()
 
 def _normalise_hash(value: str) -> str:
     """Accept the hex digest with or without a 0x prefix, in any case."""
@@ -54,13 +76,12 @@ async def require_eip712_auth(
             ...
 
     Raises:
+        HTTPException 413 – if the upload is larger than MAX_FILE_SIZE_BYTES.
         HTTPException 401 – if any auth check fails.
     """
 
     # ── Bind the signature to the uploaded file ────────────────────────
-    contents = await file.read()
-    await file.seek(0)  # let the route handler read the file again
-    actual_hash = hashlib.sha256(contents).hexdigest()
+    actual_hash = await _sha256_of_upload(file)
     if _normalise_hash(request_hash) != actual_hash:
         logger.warning(
             "requestHash mismatch for wallet=%s dataset=%s", wallet_address, dataset_cid
