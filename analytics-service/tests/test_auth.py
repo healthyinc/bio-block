@@ -5,6 +5,10 @@ from unittest import mock
 
 import pytest
 
+import subprocess
+import sys
+from pathlib import Path
+
 # conftest.py sets APP_ENV=test before we get here, so this import is safe.
 from app.auth.eip712 import clear_nonces, verify_signature
 
@@ -83,3 +87,39 @@ class TestProductionGuard:
         assert mod.APP_ENV in mod._SAFE_ENVS
         clear_nonces()
         assert verify_signature(WALLET, "QmCID", "0xsig", int(time.time()), 777, "hash")
+
+
+class TestTimestampWindow:
+
+    def setup_method(self):
+        clear_nonces()
+
+    def test_future_timestamp_beyond_skew_rejected(self):
+        assert not verify_signature(WALLET, "QmCID", "0xsig", int(time.time()) + 60, 501, "hash")
+
+    def test_small_clock_skew_accepted(self):
+        assert verify_signature(WALLET, "QmCID", "0xsig", int(time.time()) + 10, 502, "hash")
+
+    def test_expired_still_rejected(self):
+        assert not verify_signature(WALLET, "QmCID", "0xsig", int(time.time()) - 400, 503, "hash")
+
+
+class TestConfigFromEnv:
+
+    def test_contract_and_rpc_read_from_env(self):
+        service_root = Path(__file__).resolve().parents[1]
+        env = {
+            **os.environ,
+            "DOCUMENT_STORAGE_ADDRESS": "0x0000000000000000000000000000000000000001",
+            "SEPOLIA_RPC_URL": "http://localhost:8545",
+        }
+        out = subprocess.run(
+            [sys.executable, "-c",
+             "from app.config import DOCUMENT_STORAGE_ADDRESS, SEPOLIA_RPC_URL;"
+             "print(DOCUMENT_STORAGE_ADDRESS, SEPOLIA_RPC_URL)"],
+            cwd=service_root, env=env, capture_output=True, text=True, check=True,
+        )
+        assert out.stdout.split() == [
+            "0x0000000000000000000000000000000000000001",
+            "http://localhost:8545",
+        ]
