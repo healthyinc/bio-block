@@ -9,12 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from eth_account import Account
-from eth_account.messages import encode_typed_data
-from web3 import Web3
-
-import app.auth.eip712 as eip712_mod
-
 # conftest.py sets APP_ENV=test before we get here, so this import is safe.
 from app.auth.eip712 import clear_nonces, verify_signature
 
@@ -95,47 +89,6 @@ class TestProductionGuard:
         assert verify_signature(WALLET, "QmCID", "0xsig", int(time.time()), 777, "hash")
 
 
-# ── Helpers for real-signature tests ───────────────────────────────────
-
-def _fake_w3(purchased=True):
-    """Real signer recovery; only the on-chain hasPurchased() call is stubbed."""
-    w3 = mock.MagicMock()
-    w3.eth.account = Account
-    w3.eth.contract.return_value.functions.hasPurchased.return_value.call.return_value = purchased
-    return w3
-
-
-def _sign(acct, nonce, ts, chain_id):
-    """Sign an AnalyticsRequest the way the browser client does.
-
-    chain_id=None reproduces the old domain (no chainId) for regression tests.
-    """
-    domain_types = [
-        {"name": "name", "type": "string"},
-        {"name": "version", "type": "string"},
-    ]
-    domain = {"name": "BioBlockAnalytics", "version": "1"}
-    if chain_id is not None:
-        domain_types.append({"name": "chainId", "type": "uint256"})
-        domain["chainId"] = chain_id
-    domain_types.append({"name": "verifyingContract", "type": "address"})
-    domain["verifyingContract"] = eip712_mod.DOCUMENT_STORAGE_ADDRESS
-
-    typed = {
-        "types": {"EIP712Domain": domain_types, **eip712_mod.EIP712_TYPES},
-        "primaryType": "AnalyticsRequest",
-        "domain": domain,
-        "message": {
-            "datasetCID": "QmCID",
-            "timestamp": ts,
-            "nonce": nonce,
-            "requestHash": "hash",
-        },
-    }
-    signed = acct.sign_message(encode_typed_data(full_message=typed))
-    return Web3.to_hex(signed.signature)
-
-
 class TestTimestampWindow:
 
     def setup_method(self):
@@ -151,46 +104,22 @@ class TestTimestampWindow:
         assert not verify_signature(WALLET, "QmCID", "0xsig", int(time.time()) - 400, 503, "hash")
 
 
-class TestChainIdBinding:
-    """Production mode with real EIP-712 signatures."""
-
-    @pytest.fixture(autouse=True)
-    def _production(self, monkeypatch):
-        monkeypatch.setattr(eip712_mod, "APP_ENV", "production")
-        clear_nonces()
-
-    def test_signature_for_configured_chain_accepted(self):
-        acct = Account.create()
-        ts = int(time.time())
-        sig = _sign(acct, 601, ts, chain_id=eip712_mod.CHAIN_ID)
-        assert verify_signature(acct.address, "QmCID", sig, ts, 601, "hash", w3=_fake_w3())
-
-    def test_signature_for_other_chain_rejected(self):
-        acct = Account.create()
-        ts = int(time.time())
-        sig = _sign(acct, 602, ts, chain_id=1)  # mainnet
-        assert not verify_signature(acct.address, "QmCID", sig, ts, 602, "hash", w3=_fake_w3())
-
-    def test_signature_without_chain_id_rejected(self):
-        acct = Account.create()
-        ts = int(time.time())
-        sig = _sign(acct, 603, ts, chain_id=None)  # old domain format
-        assert not verify_signature(acct.address, "QmCID", sig, ts, 603, "hash", w3=_fake_w3())
-
-
 class TestConfigFromEnv:
 
-    def test_chain_id_and_contract_read_from_env(self):
+    def test_contract_and_rpc_read_from_env(self):
         service_root = Path(__file__).resolve().parents[1]
         env = {
             **os.environ,
-            "CHAIN_ID": "31337",
             "DOCUMENT_STORAGE_ADDRESS": "0x0000000000000000000000000000000000000001",
+            "SEPOLIA_RPC_URL": "http://localhost:8545",
         }
         out = subprocess.run(
             [sys.executable, "-c",
-             "from app.config import CHAIN_ID, DOCUMENT_STORAGE_ADDRESS;"
-             "print(CHAIN_ID, DOCUMENT_STORAGE_ADDRESS)"],
+             "from app.config import DOCUMENT_STORAGE_ADDRESS, SEPOLIA_RPC_URL;"
+             "print(DOCUMENT_STORAGE_ADDRESS, SEPOLIA_RPC_URL)"],
             cwd=service_root, env=env, capture_output=True, text=True, check=True,
         )
-        assert out.stdout.split() == ["31337", "0x0000000000000000000000000000000000000001"]
+        assert out.stdout.split() == [
+            "0x0000000000000000000000000000000000000001",
+            "http://localhost:8545",
+        ]

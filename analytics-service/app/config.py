@@ -33,9 +33,6 @@ PINATA_GATEWAY_URL: str = _get(
 )
 
 # ── EIP-712 signature verification ─────────────────────────────────────
-# Chain the signatures are bound to (Sepolia by default).
-CHAIN_ID: int = int(_get("CHAIN_ID", "11155111"))
-
 # DocumentStorage contract used as verifyingContract and for hasPurchased().
 DOCUMENT_STORAGE_ADDRESS: str = _get(
     "DOCUMENT_STORAGE_ADDRESS",

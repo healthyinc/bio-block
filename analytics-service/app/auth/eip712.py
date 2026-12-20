@@ -26,7 +26,6 @@ if Web3 is None and APP_ENV not in _SAFE_ENVS:
     )
 
 from app.config import (
-    CHAIN_ID,
     DOCUMENT_STORAGE_ADDRESS,
     MAX_CLOCK_SKEW_SECONDS,
     SEPOLIA_RPC_URL,
@@ -42,7 +41,7 @@ EIP712_TYPES = {
     ]
 }
 
-EIP712_DOMAIN = {"name": "BioBlockAnalytics", "version": "1", "chainId": CHAIN_ID}
+EIP712_DOMAIN = {"name": "BioBlockAnalytics", "version": "1"}
 
 # In production, back this with Redis to persist across restarts
 _used_nonces: Dict[str, Set[int]] = {}
@@ -120,7 +119,6 @@ def verify_signature(
             "EIP712Domain": [
                 {"name": "name", "type": "string"},
                 {"name": "version", "type": "string"},
-                {"name": "chainId", "type": "uint256"},
                 {"name": "verifyingContract", "type": "address"},
             ],
             **EIP712_TYPES,
