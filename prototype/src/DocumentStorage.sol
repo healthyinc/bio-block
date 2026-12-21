@@ -196,6 +196,22 @@ contract DocumentStorage {
         emit LeaseRevoked(msg.sender, buyer, ipfsHash, refund);
     }
 
+    // revoking the longest lease can leave expired ones holding up delete, this clears them in one call
+    function clearExpiredLeases(string memory ipfsHash, address[] memory buyers) public {
+        bytes32 docId = keccak256(bytes(ipfsHash));
+        require(documentOwners[docId] == msg.sender, "Only owner can clear");
+        DocLeases storage d = docLeases[docId];
+        for (uint256 i = 0; i < buyers.length; i++) {
+            Lease storage l = leases[ipfsHash][buyers[i]];
+            // active leases, permanent purchases and non buyers are skipped
+            if (l.expiresAt != 0 && l.expiresAt <= block.timestamp) {
+                delete leases[ipfsHash][buyers[i]];
+                d.open -= 1;
+                emit LeaseRevoked(msg.sender, buyers[i], ipfsHash, 0);
+            }
+        }
+    }
+
     function getDocuments(address user) public view returns (string[] memory) {
         return userDocuments[user];
     }

@@ -344,6 +344,38 @@ describe("DocumentStorage access leases", function () {
     await documentStorage.connect(seller).deleteDocument(ipfsHash);
   });
 
+  it("clears expired leases in one call so a revoked longer lease doesnt keep delete blocked", async function () {
+    await buy();
+    await documentStorage.connect(other).purchaseLease(ipfsHash, 30 * DAY, { value: price });
+    await documentStorage.connect(other).purchaseLease(ipfsHash, 30 * DAY, { value: price });
+    await documentStorage.connect(seller).revokeLease(ipfsHash, other.address);
+    await skip(31 * DAY);
+    await expect(documentStorage.connect(seller).deleteDocument(ipfsHash)).to.be.revertedWith(
+      "Leases still active"
+    );
+
+    await expect(documentStorage.connect(seller).clearExpiredLeases(ipfsHash, [buyer.address]))
+      .to.emit(documentStorage, "LeaseRevoked")
+      .withArgs(seller.address, buyer.address, ipfsHash, 0);
+    await documentStorage.connect(seller).deleteDocument(ipfsHash);
+  });
+
+  it("only lets the owner clear, and leaves active leases and non buyers alone", async function () {
+    await documentStorage.connect(other).purchaseLease(ipfsHash, 30 * DAY, { value: price });
+    await skip(31 * DAY);
+    await buy();
+    const list = [buyer.address, other.address, seller.address, other.address];
+
+    await expect(
+      documentStorage.connect(buyer).clearExpiredLeases(ipfsHash, list)
+    ).to.be.revertedWith("Only owner can clear");
+
+    await documentStorage.connect(seller).clearExpiredLeases(ipfsHash, list);
+    expect((await documentStorage.leases(ipfsHash, other.address)).paid).to.equal(0);
+    expect(await documentStorage.hasAccess(ipfsHash, buyer.address)).to.equal(true);
+    expect((await documentStorage.docLeases(ethers.utils.id(ipfsHash))).open).to.equal(1);
+  });
+
   it("stops counting a timed lease once it is bought again as permanent", async function () {
     await buy();
     await skip(31 * DAY);
