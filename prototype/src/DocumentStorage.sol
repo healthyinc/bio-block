@@ -44,6 +44,12 @@ contract DocumentStorage {
         emit DocumentStored(msg.sender, ipfsHash, price);
     }
     
+    // sets the length in the same transaction, so nobody can buy permanent access in between
+    function storeDocumentWithLease(string memory ipfsHash, uint256 price, string memory metadata, uint256 duration) public {
+        storeDocument(ipfsHash, price, metadata);
+        _setLeaseDuration(ipfsHash, duration);
+    }
+
     function updateMetadata(string memory ipfsHash, uint256 newPrice, string memory newMetadata) public {
         bytes32 docId = keccak256(bytes(ipfsHash));
         require(newPrice > 0, "Price must be greater than 0");
@@ -79,6 +85,16 @@ contract DocumentStorage {
     }
 
     function purchaseDocument(string memory ipfsHash) public payable returns (bool) {
+        require(docLeases[keccak256(bytes(ipfsHash))].duration == 0, "Use purchaseLease");
+        return _purchase(ipfsHash);
+    }
+
+    function purchaseLease(string memory ipfsHash, uint256 expectedDuration) public payable returns (bool) {
+        require(docLeases[keccak256(bytes(ipfsHash))].duration == expectedDuration, "Terms changed");
+        return _purchase(ipfsHash);
+    }
+
+    function _purchase(string memory ipfsHash) internal returns (bool) {
         bytes32 docId = keccak256(bytes(ipfsHash));
         address owner = documentOwners[docId];
         require(owner != address(0), "Document does not exist");
@@ -99,7 +115,7 @@ contract DocumentStorage {
             l.totalDuration = 0;
             l.expiresAt = 0;
         } else if (l.paid > 0 && l.expiresAt == 0) {
-            l.paid += p; // already permanent, stays permanent
+            revert("Already permanent"); // kept from an earlier listing of this hash, dont charge for nothing
         } else if (l.expiresAt > block.timestamp) {
             l.paid += p;
             l.totalDuration += duration;
@@ -118,11 +134,6 @@ contract DocumentStorage {
         return true;
     }
     
-    function purchaseLease(string memory ipfsHash, uint256 expectedDuration) public payable returns (bool) {
-        require(docLeases[keccak256(bytes(ipfsHash))].duration == expectedDuration, "Terms changed");
-        return purchaseDocument(ipfsHash);
-    }
-
     function withdrawEarnings() public {
         uint256 amount = earnings[msg.sender];
         require(amount > 0, "No earnings");
@@ -156,8 +167,14 @@ contract DocumentStorage {
     function setLeaseDuration(string memory ipfsHash, uint256 duration) public {
         bytes32 docId = keccak256(bytes(ipfsHash));
         require(documentOwners[docId] == msg.sender, "Only owner can set duration");
-        require(duration <= type(uint64).max / 2, "Duration too large");
-        docLeases[docId].duration = uint64(duration);
+        // only a timed length can change. switching to or from permanent later would let someone buy at the wrong terms
+        require(docLeases[docId].duration != 0 && duration != 0, "Set the length when listing");
+        _setLeaseDuration(ipfsHash, duration);
+    }
+
+    function _setLeaseDuration(string memory ipfsHash, uint256 duration) internal {
+        require(duration <= type(uint32).max, "Duration too large"); // ~136 years, so renewals cant overflow expiresAt
+        docLeases[keccak256(bytes(ipfsHash))].duration = uint64(duration);
         emit LeaseDurationSet(msg.sender, ipfsHash, duration);
     }
 

@@ -63,8 +63,12 @@ describe("DocumentStorage access leases", function () {
     await network.provider.send("evm_increaseTime", [seconds]);
     await network.provider.send("evm_mine");
   };
-  const buy = (value = price) =>
-    documentStorage.connect(buyer).purchaseDocument(ipfsHash, { value });
+  const buy = async (value = price) =>
+    documentStorage
+      .connect(buyer)
+      .purchaseLease(ipfsHash, await documentStorage.leaseDuration(ethers.utils.id(ipfsHash)), {
+        value,
+      });
   const timestampOf = async (tx) => {
     const receipt = await tx.wait();
     return (await ethers.provider.getBlock(receipt.blockNumber)).timestamp;
@@ -76,8 +80,7 @@ describe("DocumentStorage access leases", function () {
     documentStorage = await DocumentStorage.deploy();
     await documentStorage.deployed();
 
-    await documentStorage.connect(seller).storeDocument(ipfsHash, price, "meta");
-    await documentStorage.connect(seller).setLeaseDuration(ipfsHash, 30 * DAY);
+    await documentStorage.connect(seller).storeDocumentWithLease(ipfsHash, price, "meta", 30 * DAY);
   });
 
   it("ends the buyer's access when the lease expires", async function () {
@@ -112,9 +115,8 @@ describe("DocumentStorage access leases", function () {
   });
 
   it("rounds the refund down so every wei stays accounted for", async function () {
-    await documentStorage.connect(seller).storeDocument("QmOddPrice", 7, "meta");
-    await documentStorage.connect(seller).setLeaseDuration("QmOddPrice", 30 * DAY);
-    await documentStorage.connect(buyer).purchaseDocument("QmOddPrice", { value: 7 });
+    await documentStorage.connect(seller).storeDocumentWithLease("QmOddPrice", 7, "meta", 30 * DAY);
+    await documentStorage.connect(buyer).purchaseLease("QmOddPrice", 30 * DAY, { value: 7 });
     await skip(10 * DAY);
 
     await documentStorage.connect(seller).revokeLease("QmOddPrice", buyer.address);
@@ -201,6 +203,28 @@ describe("DocumentStorage access leases", function () {
     expect(await documentStorage.hasPurchased(ipfsHash, buyer.address)).to.equal(true);
   });
 
+  it("lists a document with its lease length in one transaction", async function () {
+    const tx = await documentStorage
+      .connect(seller)
+      .storeDocumentWithLease("QmOneTx", price, "meta", 7 * DAY);
+
+    await expect(tx).to.emit(documentStorage, "DocumentStored");
+    await expect(tx)
+      .to.emit(documentStorage, "LeaseDurationSet")
+      .withArgs(seller.address, "QmOneTx", 7 * DAY);
+    expect(await documentStorage.leaseDuration(ethers.utils.id("QmOneTx"))).to.equal(7 * DAY);
+  });
+
+  it("only sells permanent access through purchaseDocument", async function () {
+    await expect(
+      documentStorage.connect(buyer).purchaseDocument(ipfsHash, { value: price })
+    ).to.be.revertedWith("Use purchaseLease");
+
+    await documentStorage.connect(seller).storeDocument("QmPermanent", price, "meta");
+    await documentStorage.connect(buyer).purchaseDocument("QmPermanent", { value: price });
+    expect((await documentStorage.leases("QmPermanent", buyer.address)).expiresAt).to.equal(0);
+  });
+
   it("only lets the owner set the duration", async function () {
     await expect(documentStorage.connect(other).setLeaseDuration(ipfsHash, DAY)).to.be.revertedWith(
       "Only owner can set duration"
@@ -208,7 +232,7 @@ describe("DocumentStorage access leases", function () {
   });
 
   it("rejects a duration too big for the lease fields", async function () {
-    const tooBig = ethers.BigNumber.from(2).pow(63);
+    const tooBig = ethers.BigNumber.from(2).pow(32);
 
     await expect(
       documentStorage.connect(seller).setLeaseDuration(ipfsHash, tooBig)
@@ -244,23 +268,36 @@ describe("DocumentStorage access leases", function () {
       .withArgs(seller.address, buyer.address, ipfsHash, refund);
   });
 
-  it("keeps a permanent purchase permanent when the owner sets a duration later", async function () {
-    await documentStorage.connect(seller).setLeaseDuration(ipfsHash, 0);
-    await buy();
-    await documentStorage.connect(seller).setLeaseDuration(ipfsHash, 30 * DAY);
-    await buy();
+  it("only changes a timed length and doesnt charge a permanent buyer for a lease", async function () {
+    await expect(documentStorage.connect(seller).setLeaseDuration(ipfsHash, 0)).to.be.revertedWith(
+      "Set the length when listing"
+    );
+    await documentStorage.connect(seller).storeDocument("QmPermanent", price, "meta");
+    await documentStorage.connect(buyer).purchaseDocument("QmPermanent", { value: price });
+    await expect(
+      documentStorage.connect(seller).setLeaseDuration("QmPermanent", 30 * DAY)
+    ).to.be.revertedWith("Set the length when listing");
 
-    const lease = await documentStorage.leases(ipfsHash, buyer.address);
+    // listing the hash again with a lease doesnt shorten an old permanent purchase or charge for it
+    await documentStorage.connect(seller).deleteDocument("QmPermanent");
+    await documentStorage
+      .connect(seller)
+      .storeDocumentWithLease("QmPermanent", price, "meta", 30 * DAY);
+    await expect(
+      documentStorage.connect(buyer).purchaseLease("QmPermanent", 30 * DAY, { value: price })
+    ).to.be.revertedWith("Already permanent");
+
+    const lease = await documentStorage.leases("QmPermanent", buyer.address);
     expect(lease.expiresAt).to.equal(0);
-    expect(lease.paid).to.equal(price.mul(2));
+    expect(lease.paid).to.equal(price);
   });
 
   it("takes purchaseLease with duration 0 as a normal permanent purchase", async function () {
-    await documentStorage.connect(seller).setLeaseDuration(ipfsHash, 0);
-    await documentStorage.connect(buyer).purchaseLease(ipfsHash, 0, { value: price });
+    await documentStorage.connect(seller).storeDocument("QmPermanent", price, "meta");
+    await documentStorage.connect(buyer).purchaseLease("QmPermanent", 0, { value: price });
 
-    expect((await documentStorage.leases(ipfsHash, buyer.address)).expiresAt).to.equal(0);
-    expect(await documentStorage.hasPurchased(ipfsHash, buyer.address)).to.equal(true);
+    expect((await documentStorage.leases("QmPermanent", buyer.address)).expiresAt).to.equal(0);
+    expect(await documentStorage.hasPurchased("QmPermanent", buyer.address)).to.equal(true);
   });
 
   it("blocks delete while a lease is active and allows it after expiry", async function () {
@@ -281,7 +318,7 @@ describe("DocumentStorage access leases", function () {
     await buy();
     await skip(31 * DAY);
     await buy();
-    await documentStorage.connect(other).purchaseDocument(ipfsHash, { value: price });
+    await documentStorage.connect(other).purchaseLease(ipfsHash, 30 * DAY, { value: price });
 
     await documentStorage.connect(seller).revokeLease(ipfsHash, buyer.address);
     await expect(documentStorage.connect(seller).deleteDocument(ipfsHash)).to.be.revertedWith(
@@ -296,7 +333,7 @@ describe("DocumentStorage access leases", function () {
     await documentStorage.connect(seller).setLeaseDuration(ipfsHash, 1 * DAY);
     await buy();
     await documentStorage.connect(seller).setLeaseDuration(ipfsHash, 30 * DAY);
-    await documentStorage.connect(other).purchaseDocument(ipfsHash, { value: price });
+    await documentStorage.connect(other).purchaseLease(ipfsHash, 30 * DAY, { value: price });
     await documentStorage.connect(seller).revokeLease(ipfsHash, other.address);
     await skip(2 * DAY);
 
@@ -309,11 +346,13 @@ describe("DocumentStorage access leases", function () {
 
   it("stops counting a timed lease once it is bought again as permanent", async function () {
     await buy();
-    await documentStorage.connect(seller).setLeaseDuration(ipfsHash, 0);
-    await buy();
+    await skip(31 * DAY);
+    await documentStorage.connect(seller).deleteDocument(ipfsHash);
+    await documentStorage.connect(seller).storeDocument(ipfsHash, price, "meta");
+    await documentStorage.connect(buyer).purchaseDocument(ipfsHash, { value: price });
 
     expect((await documentStorage.leases(ipfsHash, buyer.address)).expiresAt).to.equal(0);
-    await documentStorage.connect(seller).deleteDocument(ipfsHash);
+    expect((await documentStorage.docLeases(ethers.utils.id(ipfsHash))).open).to.equal(0);
     expect(await documentStorage.hasAccess(ipfsHash, buyer.address)).to.equal(true);
   });
 
@@ -322,8 +361,9 @@ describe("DocumentStorage access leases", function () {
     await skip(31 * DAY);
     await documentStorage.connect(seller).deleteDocument(ipfsHash);
 
-    await documentStorage.connect(other).storeDocument(ipfsHash, price, "new owner");
-    await documentStorage.connect(other).setLeaseDuration(ipfsHash, 30 * DAY);
+    await documentStorage
+      .connect(other)
+      .storeDocumentWithLease(ipfsHash, price, "new owner", 30 * DAY);
     await buy();
 
     await expect(documentStorage.connect(other).deleteDocument(ipfsHash)).to.be.revertedWith(
