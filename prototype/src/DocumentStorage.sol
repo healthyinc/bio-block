@@ -8,13 +8,29 @@ contract DocumentStorage {
     event DocumentPurchased(address indexed buyer, address indexed seller, string ipfsHash, uint256 amount);
 
     event WithdrawalSuccess(address indexed user, uint256 amount);
+    event LeaseDurationSet(address indexed owner, string ipfsHash, uint256 duration);
+    event LeaseUpdated(address indexed buyer, string ipfsHash, uint256 expiresAt);
+    event LeaseRevoked(address indexed owner, address indexed buyer, string ipfsHash, uint256 refund);
     
     mapping(address => string[]) private userDocuments;
     mapping(bytes32 => uint256) public documentPrices;
     mapping(bytes32 => string) public documentMetadata;
     mapping(bytes32 => address) public documentOwners;
     mapping(address => uint256) public earnings;
-    mapping(string => mapping(address => bool)) public hasPurchased;
+    // paid and totalDuration are summed over renewals, so a refund uses the average rate
+    struct Lease {
+        uint128 paid;
+        uint64 totalDuration;
+        uint64 expiresAt; // 0 means no expiry
+    }
+    mapping(string => mapping(address => Lease)) public leases;
+    // one slot per document. delete waits until no timed lease is left or the latest one has expired
+    struct DocLeases {
+        uint64 duration; // 0 means purchases never expire
+        uint64 open;
+        uint64 lastExpiry;
+    }
+    mapping(bytes32 => DocLeases) public docLeases;
     
     function storeDocument(string memory ipfsHash, uint256 price, string memory metadata) public {
         require(bytes(ipfsHash).length > 0, "Invalid IPFS hash");
@@ -28,6 +44,12 @@ contract DocumentStorage {
         emit DocumentStored(msg.sender, ipfsHash, price);
     }
     
+    // sets the length in the same transaction, so nobody can buy permanent access in between
+    function storeDocumentWithLease(string memory ipfsHash, uint256 price, string memory metadata, uint256 duration) public {
+        storeDocument(ipfsHash, price, metadata);
+        _setLeaseDuration(ipfsHash, duration);
+    }
+
     function updateMetadata(string memory ipfsHash, uint256 newPrice, string memory newMetadata) public {
         bytes32 docId = keccak256(bytes(ipfsHash));
         require(newPrice > 0, "Price must be greater than 0");
@@ -42,6 +64,8 @@ contract DocumentStorage {
         bytes32 docId = keccak256(bytes(ipfsHash));
         require(documentOwners[docId] != address(0), "Document does not exist");
         require(documentOwners[docId] == msg.sender, "Only owner can delete");
+        DocLeases storage d = docLeases[docId];
+        require(d.open == 0 || d.lastExpiry <= block.timestamp, "Leases still active");
 
         // Remove from userDocuments array
         string[] storage docs = userDocuments[msg.sender];
@@ -56,10 +80,21 @@ contract DocumentStorage {
         documentOwners[docId] = address(0);
         documentPrices[docId] = 0;
         documentMetadata[docId] = "";
+        d.duration = 0; // keep the counts, an old buyer's expired lease is reused if the hash is listed again
         emit DocumentDeleted(msg.sender, ipfsHash);
     }
 
     function purchaseDocument(string memory ipfsHash) public payable returns (bool) {
+        require(docLeases[keccak256(bytes(ipfsHash))].duration == 0, "Use purchaseLease");
+        return _purchase(ipfsHash);
+    }
+
+    function purchaseLease(string memory ipfsHash, uint256 expectedDuration) public payable returns (bool) {
+        require(docLeases[keccak256(bytes(ipfsHash))].duration == expectedDuration, "Terms changed");
+        return _purchase(ipfsHash);
+    }
+
+    function _purchase(string memory ipfsHash) internal returns (bool) {
         bytes32 docId = keccak256(bytes(ipfsHash));
         address owner = documentOwners[docId];
         require(owner != address(0), "Document does not exist");
@@ -67,10 +102,35 @@ contract DocumentStorage {
 
         uint256 price = documentPrices[docId];
         require(msg.value == price, "Exact price required");
+        require(price <= type(uint128).max, "Price too large");
 
         earnings[owner] += price;
-        hasPurchased[ipfsHash][msg.sender] = true;
+        DocLeases storage d = docLeases[docId];
+        uint64 duration = d.duration;
+        uint128 p = uint128(price);
+        Lease storage l = leases[ipfsHash][msg.sender];
+        if (duration == 0) {
+            if (l.expiresAt != 0) d.open -= 1; // a timed lease turned permanent no longer holds up delete
+            l.paid += p;
+            l.totalDuration = 0;
+            l.expiresAt = 0;
+        } else if (l.paid > 0 && l.expiresAt == 0) {
+            revert("Already permanent"); // kept from an earlier listing of this hash, dont charge for nothing
+        } else if (l.expiresAt > block.timestamp) {
+            l.paid += p;
+            l.totalDuration += duration;
+            l.expiresAt += duration;
+        } else {
+            if (l.paid == 0) d.open += 1; // an expired lease was already counted
+            l.paid = p;
+            l.totalDuration = duration;
+            l.expiresAt = uint64(block.timestamp) + duration;
+        }
+        if (duration != 0 && l.expiresAt > d.lastExpiry) {
+            d.lastExpiry = l.expiresAt;
+        }
         emit DocumentPurchased(msg.sender, owner, ipfsHash, price);
+        emit LeaseUpdated(msg.sender, ipfsHash, l.expiresAt);
         return true;
     }
     
@@ -91,7 +151,65 @@ contract DocumentStorage {
 
     function hasAccess(string memory ipfsHash, address user) public view returns (bool) {
         bytes32 docId = keccak256(bytes(ipfsHash));
-        return documentOwners[docId] == user || hasPurchased[ipfsHash][user];
+        return documentOwners[docId] == user || hasPurchased(ipfsHash, user);
+    }
+
+    function hasPurchased(string memory ipfsHash, address buyer) public view returns (bool) {
+        Lease storage l = leases[ipfsHash][buyer];
+        if (l.paid == 0) return false;
+        return l.expiresAt == 0 || l.expiresAt > block.timestamp;
+    }
+
+    function leaseDuration(bytes32 docId) public view returns (uint256) {
+        return docLeases[docId].duration;
+    }
+
+    function setLeaseDuration(string memory ipfsHash, uint256 duration) public {
+        bytes32 docId = keccak256(bytes(ipfsHash));
+        require(documentOwners[docId] == msg.sender, "Only owner can set duration");
+        // only a timed length can change. switching to or from permanent later would let someone buy at the wrong terms
+        require(docLeases[docId].duration != 0 && duration != 0, "Set the length when listing");
+        _setLeaseDuration(ipfsHash, duration);
+    }
+
+    function _setLeaseDuration(string memory ipfsHash, uint256 duration) internal {
+        require(duration <= type(uint32).max, "Duration too large"); // ~136 years, so renewals cant overflow expiresAt
+        docLeases[keccak256(bytes(ipfsHash))].duration = uint64(duration);
+        emit LeaseDurationSet(msg.sender, ipfsHash, duration);
+    }
+
+    function revokeLease(string memory ipfsHash, address buyer) public {
+        bytes32 docId = keccak256(bytes(ipfsHash));
+        require(documentOwners[docId] == msg.sender, "Only owner can revoke");
+        Lease storage l = leases[ipfsHash][buyer];
+        require(l.paid > 0 && l.expiresAt != 0, "No timed lease");
+        // an expired lease is just cleared with no refund, so it stops holding up delete
+        uint256 refund = 0;
+        if (l.expiresAt > block.timestamp) {
+            refund = (uint256(l.paid) * (l.expiresAt - block.timestamp)) / l.totalDuration;
+        }
+        require(earnings[msg.sender] >= refund, "Owner balance too low");
+        delete leases[ipfsHash][buyer];
+        docLeases[docId].open -= 1;
+        earnings[msg.sender] -= refund;
+        earnings[buyer] += refund;
+        emit LeaseRevoked(msg.sender, buyer, ipfsHash, refund);
+    }
+
+    // revoking the longest lease can leave expired ones holding up delete, this clears them in one call
+    function clearExpiredLeases(string memory ipfsHash, address[] memory buyers) public {
+        bytes32 docId = keccak256(bytes(ipfsHash));
+        require(documentOwners[docId] == msg.sender, "Only owner can clear");
+        DocLeases storage d = docLeases[docId];
+        for (uint256 i = 0; i < buyers.length; i++) {
+            Lease storage l = leases[ipfsHash][buyers[i]];
+            // active leases, permanent purchases and non buyers are skipped
+            if (l.expiresAt != 0 && l.expiresAt <= block.timestamp) {
+                delete leases[ipfsHash][buyers[i]];
+                d.open -= 1;
+                emit LeaseRevoked(msg.sender, buyers[i], ipfsHash, 0);
+            }
+        }
     }
 
     function getDocuments(address user) public view returns (string[] memory) {
