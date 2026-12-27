@@ -284,27 +284,25 @@ const ANALYTICS_REGISTRY_ABI = [
 ];
 
 /**
- * Get the provider and signer for contract interactions
+ * Request a signer only for calls that need the connected account.
  */
-const getProviderAndSigner = async () => {
+const getContractRunner = async (withSigner: boolean) => {
   if (typeof window === 'undefined' || !window.ethereum) {
     throw new Error('Ethereum provider not found. Please install MetaMask.');
   }
 
   const provider = new BrowserProvider(window.ethereum);
-  const signer = await provider.getSigner();
-  return { provider, signer };
+  return withSigner ? provider.getSigner() : provider;
 };
 
 /**
  * Get the contract instance
  */
 const getContract = async (withSigner = true): Promise<Contract> => {
-  const { provider, signer } = await getProviderAndSigner();
   return new Contract(
     CONTRACT_ADDRESS,
     CONTRACT_ABI,
-    withSigner ? signer : provider
+    await getContractRunner(withSigner)
   );
 };
 
@@ -312,11 +310,10 @@ const getContract = async (withSigner = true): Promise<Contract> => {
  * Get the analytics registry contract instance
  */
 const getAnalyticsContract = async (withSigner = true): Promise<Contract> => {
-  const { provider, signer } = await getProviderAndSigner();
   return new Contract(
     ANALYTICS_REGISTRY_ADDRESS,
     ANALYTICS_REGISTRY_ABI,
-    withSigner ? signer : provider
+    await getContractRunner(withSigner)
   );
 };
 
