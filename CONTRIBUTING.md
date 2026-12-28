@@ -17,8 +17,7 @@ If your local layout differs, adapt the commands below. These paths reflect the 
 Prerequisites
 
 - Node.js (LTS) and npm
-- Python 3.8+ and pip
-- (Optional) virtualenv / venv for Python
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) for the Python backend (installs Python 3.11 for you if needed)
 
 Frontend (prototype)
 
@@ -35,13 +34,10 @@ JavaScript backend
 Python backend
 
 1. cd into the Python backend: `cd python_backend`
-2. Create & activate a venv:
-   - Windows PowerShell:
-     ```powershell
-     python -m venv .venv; .\.venv\Scripts\Activate.ps1
-     ```
-3. Install dependencies: `pip install -r requirements.txt`
-4. Start the backend: `python main.py` (or other entrypoint defined in the directory)
+2. Create `.venv` and install the locked dependencies: `uv sync`
+3. Start the backend: `uv run python main.py`
+
+To change a dependency, edit `requirements.txt`, run `uv lock`, and commit both files.
 
 Notes / assumptions
 
@@ -111,7 +107,7 @@ Python backend tests
 - Path: `python_backend/tests/`
 - Run (from repo root):
   ```powershell
-  cd python_backend; python -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements.txt; pytest -q
+  cd python_backend; uv run pytest -q
   ```
 
 If tests require external services (IPFS, DB, etc.), the repository README or test docs should mention mocks or test fixtures. If tests are flaky or require credentials, open an issue so we can improve CI.
@@ -131,11 +127,11 @@ Python
 - Recommended commands:
   ```powershell
   # format
-  black .
+  uv run black .
   # check imports
-  isort . --check-only
+  uv run isort . --check-only
   # lint
-  flake8
+  uv run flake8
   ```
 
 General
