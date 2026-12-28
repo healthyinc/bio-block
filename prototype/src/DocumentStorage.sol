@@ -17,14 +17,16 @@ contract DocumentStorage {
     mapping(bytes32 => string) public documentMetadata;
     mapping(bytes32 => address) public documentOwners;
     mapping(address => uint256) public earnings;
-    // paid and totalDuration are summed over renewals, so a refund uses the average rate
+    // a renewal keeps its own price and length, so each period is refunded at the price paid for it
     struct Lease {
         uint128 paid;
-        uint64 totalDuration;
-        uint64 expiresAt; // 0 means no expiry
+        uint64 duration;
+        uint64 expiresAt; // end of the renewal if there is one, 0 means no expiry
+        uint128 nextPaid;
+        uint64 nextDuration;
     }
     mapping(string => mapping(address => Lease)) public leases;
-    // one slot per document. delete waits until no timed lease is left or the latest one has expired
+    // one slot per document. delete waits until no timed lease is left or lastExpiry has passed, a revoke doesnt lower it
     struct DocLeases {
         uint64 duration; // 0 means purchases never expire
         uint64 open;
@@ -80,7 +82,7 @@ contract DocumentStorage {
         documentOwners[docId] = address(0);
         documentPrices[docId] = 0;
         documentMetadata[docId] = "";
-        d.duration = 0; // keep the counts, an old buyer's expired lease is reused if the hash is listed again
+        d.duration = 0; // keep the counts, old expired leases are still stored if the hash is listed again
         emit DocumentDeleted(msg.sender, ipfsHash);
     }
 
@@ -110,20 +112,28 @@ contract DocumentStorage {
         uint128 p = uint128(price);
         Lease storage l = leases[ipfsHash][msg.sender];
         if (duration == 0) {
-            if (l.expiresAt != 0) d.open -= 1; // a timed lease turned permanent no longer holds up delete
+            if (l.expiresAt != 0) {
+                d.open -= 1; // a timed lease turned permanent no longer holds up delete
+                delete leases[ipfsHash][msg.sender];
+            }
             l.paid += p;
-            l.totalDuration = 0;
-            l.expiresAt = 0;
         } else if (l.paid > 0 && l.expiresAt == 0) {
             revert("Already permanent"); // kept from an earlier listing of this hash, dont charge for nothing
         } else if (l.expiresAt > block.timestamp) {
-            l.paid += p;
-            l.totalDuration += duration;
+            if (l.nextDuration != 0) {
+                // only one renewal ahead, more would need a loop over all of them to refund
+                require(l.expiresAt - l.nextDuration <= block.timestamp, "Already renewed");
+                l.paid = l.nextPaid;
+                l.duration = l.nextDuration;
+            }
+            l.nextPaid = p;
+            l.nextDuration = duration;
             l.expiresAt += duration;
         } else {
             if (l.paid == 0) d.open += 1; // an expired lease was already counted
+            else delete leases[ipfsHash][msg.sender];
             l.paid = p;
-            l.totalDuration = duration;
+            l.duration = duration;
             l.expiresAt = uint64(block.timestamp) + duration;
         }
         if (duration != 0 && l.expiresAt > d.lastExpiry) {
@@ -186,7 +196,13 @@ contract DocumentStorage {
         // an expired lease is just cleared with no refund, so it stops holding up delete
         uint256 refund = 0;
         if (l.expiresAt > block.timestamp) {
-            refund = (uint256(l.paid) * (l.expiresAt - block.timestamp)) / l.totalDuration;
+            uint256 left = l.expiresAt - block.timestamp;
+            if (left > l.nextDuration) {
+                // the renewal hasnt started, so all of it goes back
+                refund = l.nextPaid + (uint256(l.paid) * (left - l.nextDuration)) / l.duration;
+            } else {
+                refund = (uint256(l.nextPaid) * left) / l.nextDuration;
+            }
         }
         require(earnings[msg.sender] >= refund, "Owner balance too low");
         delete leases[ipfsHash][buyer];

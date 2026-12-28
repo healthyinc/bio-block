@@ -85,9 +85,11 @@ describe("DocumentStorage access leases", function () {
 
   it("ends the buyer's access when the lease expires", async function () {
     await buy();
-    expect(await documentStorage.hasAccess(ipfsHash, buyer.address)).to.equal(true);
+    const { expiresAt } = await documentStorage.leases(ipfsHash, buyer.address);
 
-    await skip(31 * DAY);
+    await network.provider.send("evm_mine", [expiresAt.toNumber() - 1]);
+    expect(await documentStorage.hasAccess(ipfsHash, buyer.address)).to.equal(true);
+    await network.provider.send("evm_mine", [expiresAt.toNumber()]);
     expect(await documentStorage.hasAccess(ipfsHash, buyer.address)).to.equal(false);
   });
 
@@ -161,36 +163,72 @@ describe("DocumentStorage access leases", function () {
     expect(await documentStorage.hasPurchased(ipfsHash, buyer.address)).to.equal(true);
   });
 
-  it("renews from the current expiry and refunds at the average rate", async function () {
+  // buys at 100 wei, renews at 1000 wei, then revokes with this many days of the 60 left
+  const refundWithDaysLeft = async (days) => {
+    await documentStorage.connect(seller).updateMetadata(ipfsHash, 100, "meta");
+    await buy(100);
+    await documentStorage.connect(seller).updateMetadata(ipfsHash, 1000, "meta");
+    await buy(1000);
+
+    const { expiresAt } = await documentStorage.leases(ipfsHash, buyer.address);
+    await network.provider.send("evm_setNextBlockTimestamp", [expiresAt.toNumber() - days * DAY]);
+    await documentStorage.connect(seller).revokeLease(ipfsHash, buyer.address);
+    return documentStorage.earnings(buyer.address);
+  };
+
+  it("refunds the whole renewal when revoked right as it starts", async function () {
+    expect(await refundWithDaysLeft(30)).to.equal(1000);
+  });
+
+  it("refunds the renewal plus the unused part of the current period", async function () {
+    expect(await refundWithDaysLeft(45)).to.equal(1050);
+  });
+
+  it("refunds only the unused part of the renewal once it is running", async function () {
+    expect(await refundWithDaysLeft(14)).to.equal(466); // 466.67 rounded down
+  });
+
+  it("renews from the current expiry, one renewal ahead", async function () {
+    const setTerms = async (newPrice, days) => {
+      await documentStorage.connect(seller).updateMetadata(ipfsHash, newPrice, "meta");
+      await documentStorage.connect(seller).setLeaseDuration(ipfsHash, days * DAY);
+    };
     await buy();
     const first = await documentStorage.leases(ipfsHash, buyer.address);
-    await skip(10 * DAY);
-    await buy();
+    await setTerms(price.mul(2), 20);
+    await buy(price.mul(2));
+    const second = await documentStorage.leases(ipfsHash, buyer.address);
+    expect(second.expiresAt).to.equal(first.expiresAt.add(20 * DAY));
 
-    const lease = await documentStorage.leases(ipfsHash, buyer.address);
-    expect(lease.expiresAt).to.equal(first.expiresAt.add(30 * DAY));
-    expect(lease.paid).to.equal(price.mul(2));
+    // the next one is only allowed from the second the renewal starts
+    await setTerms(price.mul(3), 10);
+    const start = first.expiresAt.toNumber();
+    await network.provider.send("evm_setNextBlockTimestamp", [start - 1]);
+    await expect(buy(price.mul(3))).to.be.revertedWith("Already renewed");
+    await network.provider.send("evm_setNextBlockTimestamp", [start]);
+    await buy(price.mul(3));
+    const third = await documentStorage.leases(ipfsHash, buyer.address);
+    expect(third.expiresAt).to.equal(second.expiresAt.add(10 * DAY));
 
-    await skip(10 * DAY);
-    const tx = await documentStorage.connect(seller).revokeLease(ipfsHash, buyer.address);
-    const left = lease.expiresAt.toNumber() - (await timestampOf(tx));
-
-    expect(await documentStorage.earnings(buyer.address)).to.equal(
-      price
-        .mul(2)
-        .mul(left)
-        .div(60 * DAY)
-    );
+    // 5 of the 20 days at 2 ETH are left, plus the whole 3 ETH renewal
+    await network.provider.send("evm_setNextBlockTimestamp", [
+      second.expiresAt.toNumber() - 5 * DAY,
+    ]);
+    await documentStorage.connect(seller).revokeLease(ipfsHash, buyer.address);
+    expect(await documentStorage.earnings(buyer.address)).to.equal(price.mul(7).div(2));
   });
 
   it("starts a fresh lease when buying again after expiry", async function () {
     await buy();
-    await skip(31 * DAY);
+    await buy();
+    await skip(61 * DAY);
     await buy();
 
     const lease = await documentStorage.leases(ipfsHash, buyer.address);
     expect(lease.paid).to.equal(price);
-    expect(lease.totalDuration).to.equal(30 * DAY);
+    expect(lease.duration).to.equal(30 * DAY);
+    expect(lease.nextPaid).to.equal(0);
+    expect(lease.nextDuration).to.equal(0);
   });
 
   it("rejects purchaseLease if the owner changed the duration first", async function () {
@@ -306,7 +344,8 @@ describe("DocumentStorage access leases", function () {
       "Leases still active"
     );
 
-    await skip(31 * DAY);
+    const { expiresAt } = await documentStorage.leases(ipfsHash, buyer.address);
+    await network.provider.send("evm_setNextBlockTimestamp", [expiresAt.toNumber()]);
     await documentStorage.connect(seller).deleteDocument(ipfsHash);
     expect(await documentStorage.documentOwners(ethers.utils.id(ipfsHash))).to.equal(
       ethers.constants.AddressZero
@@ -345,6 +384,8 @@ describe("DocumentStorage access leases", function () {
   });
 
   it("clears expired leases in one call so a revoked longer lease doesnt keep delete blocked", async function () {
+    const third = (await ethers.getSigners())[3];
+    await documentStorage.connect(third).purchaseLease(ipfsHash, 30 * DAY, { value: price });
     await buy();
     await documentStorage.connect(other).purchaseLease(ipfsHash, 30 * DAY, { value: price });
     await documentStorage.connect(other).purchaseLease(ipfsHash, 30 * DAY, { value: price });
@@ -354,7 +395,8 @@ describe("DocumentStorage access leases", function () {
       "Leases still active"
     );
 
-    await expect(documentStorage.connect(seller).clearExpiredLeases(ipfsHash, [buyer.address]))
+    const expired = [third.address, buyer.address];
+    await expect(documentStorage.connect(seller).clearExpiredLeases(ipfsHash, expired))
       .to.emit(documentStorage, "LeaseRevoked")
       .withArgs(seller.address, buyer.address, ipfsHash, 0);
     await documentStorage.connect(seller).deleteDocument(ipfsHash);
@@ -378,13 +420,19 @@ describe("DocumentStorage access leases", function () {
 
   it("stops counting a timed lease once it is bought again as permanent", async function () {
     await buy();
-    await skip(31 * DAY);
+    await buy();
+    await skip(61 * DAY);
     await documentStorage.connect(seller).deleteDocument(ipfsHash);
     await documentStorage.connect(seller).storeDocument(ipfsHash, price, "meta");
     await documentStorage.connect(buyer).purchaseDocument(ipfsHash, { value: price });
 
-    expect((await documentStorage.leases(ipfsHash, buyer.address)).expiresAt).to.equal(0);
+    const lease = await documentStorage.leases(ipfsHash, buyer.address);
+    expect(lease.expiresAt).to.equal(0);
+    expect(lease.nextPaid).to.equal(0);
     expect((await documentStorage.docLeases(ethers.utils.id(ipfsHash))).open).to.equal(0);
+
+    // clearing skips permanent purchases
+    await documentStorage.connect(seller).clearExpiredLeases(ipfsHash, [buyer.address]);
     expect(await documentStorage.hasAccess(ipfsHash, buyer.address)).to.equal(true);
   });
 
