@@ -16,6 +16,9 @@ contract DocumentStorageHandler is Test {
     uint256 public ghostTotalPaid;
     uint256 public ghostTotalWithdrawn;
 
+    // Purchases that met every requirement but still reverted. Must stay 0.
+    uint256 public ghostValidPurchaseReverts;
+
     // Who has ever paid for each IPFS hash.
     mapping(string => mapping(address => bool)) public everPaid;
 
@@ -60,12 +63,17 @@ contract DocumentStorageHandler is Test {
     function purchaseDocument(uint256 actorSeed, uint256 hashSeed) external {
         address actor = _actor(actorSeed);
         string memory h = _hash(hashSeed);
-        uint256 price = ds.documentPrices(keccak256(bytes(h)));
+        bytes32 docId = keccak256(bytes(h));
+        uint256 price = ds.documentPrices(docId);
+        address owner = ds.documentOwners(docId);
+        bool valid = owner != address(0) && owner != actor && actor.balance >= price;
         vm.prank(actor);
         try ds.purchaseDocument{value: price}(h) {
             ghostTotalPaid += price;
             everPaid[h][actor] = true;
-        } catch {}
+        } catch {
+            if (valid) ghostValidPurchaseReverts++;
+        }
     }
 
     function withdrawEarnings(uint256 actorSeed) external {

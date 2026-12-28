@@ -62,6 +62,28 @@ contract DocumentStorageInvariantTest is Test {
         }
     }
 
+    /// 5. A purchase that meets every requirement never reverts.
+    function invariant_validPurchasesSucceed() public view {
+        assertEq(handler.ghostValidPurchaseReverts(), 0, "valid purchase reverted");
+    }
+
+    /// A valid purchase goes through: the buyer gets access and the seller is credited.
+    function testFuzz_validPurchaseSucceeds(uint256 price) public {
+        price = bound(price, 1, 10 ether);
+        address seller = handler.actors(0);
+        address buyer = handler.actors(1);
+        vm.prank(seller);
+        ds.storeDocument("QmAlpha", price, "meta");
+        assertFalse(ds.hasAccess("QmAlpha", buyer));
+
+        vm.prank(buyer);
+        assertTrue(ds.purchaseDocument{value: price}("QmAlpha"));
+
+        assertTrue(ds.hasAccess("QmAlpha", buyer));
+        assertEq(ds.earnings(seller), price);
+        assertEq(address(ds).balance, price);
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────
 
     function _sumEarnings() internal view returns (uint256 total) {
