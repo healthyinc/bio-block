@@ -80,12 +80,15 @@ parentPort.once("message", (workerData) => {
   try {
     const { fileBuffer, walletAddress, generatePreview, originalFileName } = workerData;
     const isPersonalData = !!walletAddress;
+    const ext = originalFileName.split(".").pop().toLowerCase();
+    const isCsv = ext === "csv";
 
     const workbook = XLSX.read(fileBuffer, {
       type: "buffer",
       cellDates: true,
       cellNF: false,
-      cellText: false,
+      // For CSV, SheetJS can keep the source field text alongside the typed value.
+      cellText: isCsv,
     });
 
     const allIdentifiers = new Set();
@@ -166,6 +169,26 @@ parentPort.once("message", (workerData) => {
           else if (ageWord.test(words)) ageCols.push(i);
         });
 
+        if (isCsv) {
+          const transformedCols = new Set([...maskCols, ...dateCols, ...ageCols]);
+          for (let rowIndex = 1; rowIndex < cleanData.length; rowIndex++) {
+            const row = cleanData[rowIndex];
+            row.forEach((value, columnIndex) => {
+              if (typeof value !== "number" || transformedCols.has(columnIndex)) return;
+              const address = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex });
+              const sourceText = sheet[address]?.w;
+              // Keep any existing content redaction triggered by the typed value.
+              if (
+                typeof sourceText === "string" &&
+                /^0\d+$/.test(sourceText) &&
+                !cellContainsPHI(String(value))
+              ) {
+                row[columnIndex] = sourceText;
+              }
+            });
+          }
+        }
+
         if (useUUID) {
           for (let i = 1; i < cleanData.length; i++) {
             const row = cleanData[i];
@@ -233,7 +256,6 @@ parentPort.once("message", (workerData) => {
       XLSX.utils.book_append_sheet(outWb, XLSX.utils.aoa_to_sheet(sanitizedData), name);
     });
 
-    const ext = originalFileName.split(".").pop().toLowerCase();
     const typeMap = {
       xls: ["xls", "application/vnd.ms-excel"],
       csv: ["csv", "text/csv"],
