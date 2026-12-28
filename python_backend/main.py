@@ -1489,6 +1489,25 @@ async def update_document(doc_id: str, request: UpdateRequest):
             metadatas=[updated_metadata]
         )
 
+        # Content chunks carry a copy of the metadata, so refresh it there too.
+        chunks = content_collection.get(
+            where={"parent_doc_id": doc_id},
+            include=["metadatas"]
+        )
+        if chunks["ids"]:
+            content_collection.update(
+                ids=chunks["ids"],
+                metadatas=[
+                    {
+                        **updated_metadata,
+                        "chunk_index": chunk["chunk_index"],
+                        "total_chunks": chunk["total_chunks"],
+                        "parent_doc_id": doc_id,
+                    }
+                    for chunk in chunks["metadatas"]
+                ]
+            )
+
         audit_logger.log_operation(
             operation="UPDATE",
             wallet_address=request.owner_address,
@@ -1520,6 +1539,9 @@ async def delete_document(doc_id: str, request: DeleteRequest):
         # Security Fix: Verify cryptographic signature via ecrecover
         verify_owner_signature(request.owner_address, request.signature, request.message)
         
+        # Chunks go first: if this fails, the document still exists and the
+        # owner can retry the delete.
+        content_collection.delete(where={"parent_doc_id": doc_id})
         collection.delete(ids=[doc_id])
         metadata_collection.delete(ids=[doc_id])
         
