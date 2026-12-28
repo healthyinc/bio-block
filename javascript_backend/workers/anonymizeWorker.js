@@ -71,8 +71,14 @@ const sanitizeSheetData = (data) => {
   return data.map((row) => row.map((cell) => sanitizeCellValue(cell)));
 };
 
-const generateAnonymizedId = (input, index) => {
-  const hash = crypto.createHash("sha256").update(input).digest("hex");
+const STUDY_SALT_ENV_VAR = "BIOBLOCK_STUDY_SALT";
+
+// Salted the same way as stable_hash in python_backend/services/text_anonymization.py,
+// so a WID can't be reversed by hashing guessed Patient IDs
+const generateAnonymizedId = (input, salt) => {
+  // Normalize like stable_hash in python_backend, so P0042 and p0042 get the same WID
+  const normalized = String(input).trim().toLowerCase();
+  const hash = crypto.createHash("sha256").update(`${salt}:PATIENT_ID:${normalized}`).digest("hex");
   return `WID_${hash.substring(0, 8)}`;
 };
 
@@ -82,6 +88,11 @@ parentPort.once("message", (workerData) => {
     const isPersonalData = !!walletAddress;
     const ext = originalFileName.split(".").pop().toLowerCase();
     const isCsv = ext === "csv";
+
+    const salt = (process.env[STUDY_SALT_ENV_VAR] || "").trim();
+    if (!salt) {
+      throw new Error(`Anonymization salt is not configured. Set ${STUDY_SALT_ENV_VAR}.`);
+    }
 
     const workbook = XLSX.read(fileBuffer, {
       type: "buffer",
@@ -133,7 +144,7 @@ parentPort.once("message", (workerData) => {
 
     const sortedIds = Array.from(allIdentifiers).sort();
     const idMap = {};
-    sortedIds.forEach((id, i) => (idMap[id] = generateAnonymizedId(id, i + 1)));
+    sortedIds.forEach((id) => (idMap[id] = generateAnonymizedId(id, salt)));
 
     const outWb = XLSX.utils.book_new();
 
@@ -195,8 +206,8 @@ parentPort.once("message", (workerData) => {
             if (row && row.some((c) => c !== undefined && c !== null && c !== "")) {
               const id =
                 isPersonalData && walletAddress
-                  ? generateAnonymizedId(walletAddress, 1)
-                  : generateAnonymizedId(uuidv4(), i);
+                  ? generateAnonymizedId(walletAddress, salt)
+                  : generateAnonymizedId(uuidv4(), salt);
 
               maskCols.forEach((c) => {
                 if (row[c] !== undefined) row[c] = id;
@@ -212,7 +223,7 @@ parentPort.once("message", (workerData) => {
             }
             // Rows with no Patient ID still need masking, so give them their own WID
             if (!id && row && row.some((c) => c !== undefined && c !== null && c !== "")) {
-              id = generateAnonymizedId(uuidv4(), i);
+              id = generateAnonymizedId(uuidv4(), salt);
             }
             if (id) {
               maskCols.forEach((c) => {
