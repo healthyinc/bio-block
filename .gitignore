@@ -15,6 +15,9 @@ downloads/
 eggs/
 .eggs/
 lib/
+!/nextjs-frontend/lib/
+/nextjs-frontend/lib/*
+!/nextjs-frontend/lib/authenticated-streaming/
 lib64/
 parts/
 sdist/

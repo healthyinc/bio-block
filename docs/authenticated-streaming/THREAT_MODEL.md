@@ -1,0 +1,9 @@
+# Threat model
+
+An adversary can read or change stored bytes, splice, reorder, duplicate, truncate or append frames, and supply malformed headers. A fresh archive key, fixed header authentication and per-frame nonce and AAD binding protect the contents and their structural context. A trusted expected archive identity is optional and protects against opening a different valid archive where the application already has a trusted identity. The format does not provide freshness or availability.
+
+A transactional sink stages output and only publishes it on commit. A sink with immediate side effects can expose individually authenticated partial plaintext. Sources and sinks are trusted local adapters and must have bounded reads and writes, handle cancellation cooperatively and keep the underlying input stable. A failing commit can have ambiguous external effects depending on the adapter. JavaScript cannot guarantee secret zeroization.
+
+Archive identity, plaintext length, chunk sizing, access patterns and timing are observable. Patient metadata belongs inside the encrypted payload. Range verification covers only the frames read. Compromised JavaScript, users' devices, previously exposed keys or plaintext, key distribution, revocation, storage outages, decentralized authorization and regulatory compliance are outside the prototype guarantees. The custom framing requires independent review before production consideration.
+
+The sequential BYOB path checks for actual end-of-stream before publishing. It can cancel a pending read using the stream's cancellation operation. The caller still controls the upstream queue, cancellation behavior and whether sink abort genuinely removes staged data. The HTTP path expects a strong ETag and exact size obtained from a trusted version reference. A cross-origin deployment must expose ETag and Content-Range to the browser and allow If-Match requests.

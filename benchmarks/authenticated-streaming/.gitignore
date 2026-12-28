@@ -1,0 +1,7 @@
+/build/
+/node_modules/
+/browser-results.jsonl
+/native-results.jsonl
+/smoke.jsonl
+/comparison-smoke.jsonl
+/temporary/
