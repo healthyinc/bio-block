@@ -25,8 +25,12 @@ if Web3 is None and APP_ENV not in _SAFE_ENVS:
         "Set APP_ENV=test or APP_ENV=development to skip crypto checks."
     )
 
-DOCUMENT_STORAGE_ADDRESS = "0xd58de64aac08d5412b8020c7c61b215fec0c9644"
-SIGNATURE_EXPIRY_SECONDS = 300  # 5 minutes
+from app.config import (
+    DOCUMENT_STORAGE_ADDRESS,
+    MAX_CLOCK_SKEW_SECONDS,
+    SEPOLIA_RPC_URL,
+    SIGNATURE_EXPIRY_SECONDS,
+)
 
 EIP712_TYPES = {
     "AnalyticsRequest": [
@@ -57,7 +61,7 @@ DOCUMENT_STORAGE_ABI = [
     }
 ]
 
-SEPOLIA_RPC = "https://rpc.sepolia.org"
+DEFAULT_SEPOLIA_RPC = "https://rpc.sepolia.org"
 
 
 def verify_signature(
@@ -72,7 +76,7 @@ def verify_signature(
     """Verify an EIP-712 AnalyticsRequest signature.
 
     Checks (in order):
-      1. Timestamp within the 5-minute expiry window.
+      1. Timestamp not older than 5 minutes and not more than 30s in the future.
       2. Nonce not reused by this wallet.
       3. Recovered signer matches the claimed wallet address.
       4. Wallet has purchased the dataset on-chain (hasPurchased mapping).
@@ -82,9 +86,12 @@ def verify_signature(
     verification pipeline is enforced.
     """
 
-    # ── Timestamp expiry (all environments) ────────────────────────────
-    if abs(time.time() - timestamp) > SIGNATURE_EXPIRY_SECONDS:
-        return False
+    # ── Timestamp window (all environments) ────────────────────────────
+    now = int(time.time())
+    if timestamp > now + MAX_CLOCK_SKEW_SECONDS:
+        return False  # signed in the future
+    if now - timestamp > SIGNATURE_EXPIRY_SECONDS:
+        return False  # expired
 
     # ── Replay protection (all environments) ───────────────────────────
     wallet_key = wallet_address.lower()
@@ -104,7 +111,7 @@ def verify_signature(
     if w3 is None:
         if Web3 is None:
             raise RuntimeError("web3.py is required in production.")
-        w3 = Web3(Web3.HTTPProvider(SEPOLIA_RPC))
+        w3 = Web3(Web3.HTTPProvider(SEPOLIA_RPC_URL or DEFAULT_SEPOLIA_RPC))
 
     # --- Signer recovery ---
     typed_data = {
