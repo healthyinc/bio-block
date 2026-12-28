@@ -191,3 +191,7 @@ python_backend/evaluations/reports/*.local.json
 python_backend/.venv-models-cuda/
 python_backend/benchmarks/results/
 python_backend/evaluations/diagnostics/
+
+# Foundry build output (prototype/)
+prototype/foundry-out/
+prototype/foundry-cache/
