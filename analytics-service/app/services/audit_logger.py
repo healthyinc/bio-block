@@ -32,13 +32,21 @@ class AuditLogger:
 
     # -- persistence --
 
-    def _load(self) -> List[Dict[str, Any]]:
-        """Read the latest entries; keep the ones in memory if that fails."""
+    def _read(self) -> List[Dict[str, Any]]:
+        """Read the saved entries. A missing file means nothing is logged yet."""
         try:
             with open(self._path, "r") as f:
-                self._entries = json.load(f)
+                entries = json.load(f)
         except FileNotFoundError:
-            pass
+            return []
+        if not isinstance(entries, list):
+            raise ValueError("audit log is not a list of entries")
+        return entries
+
+    def _load(self) -> List[Dict[str, Any]]:
+        """For reads: the latest entries, or the last copy read if that fails."""
+        try:
+            self._entries = self._read()
         except (ValueError, OSError):
             logger.exception("Could not read audit log %s", self._path)
         return self._entries
@@ -77,12 +85,24 @@ class AuditLogger:
         dataset_cid: str = "",
         status: str = "SUCCESS",
         details: str = "",
-    ) -> str:
-        """Append a new audit entry. Returns the entry_id."""
+    ) -> Optional[str]:
+        """Append a new audit entry. Returns the entry_id.
+
+        If the file can't be read, nothing is written and None is returned,
+        so an older copy never replaces entries saved by other workers.
+        """
         entry_id = str(uuid.uuid4())
 
         with self._lock:
-            entries = self._load()
+            try:
+                entries = self._read()
+            except (ValueError, OSError):
+                logger.exception(
+                    "Could not read audit log %s; %s entry not saved",
+                    self._path,
+                    operation,
+                )
+                return None
             timestamp = datetime.now(timezone.utc).isoformat()
             prev_hash = entries[-1]["integrity_hash"] if entries else "genesis"
 
@@ -105,6 +125,7 @@ class AuditLogger:
 
             entries.append(entry)
             self._flush(entries)
+            self._entries = entries
 
         return entry_id
 
