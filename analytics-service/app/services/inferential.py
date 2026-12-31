@@ -706,6 +706,7 @@ def _bonferroni_dunns_posthoc(
 def _tukey_hsd_posthoc(
     group_names: List[str],
     group_data: List[np.ndarray],
+    alpha: float = 0.05,
 ) -> Dict[str, Any]:
     """Tukey HSD post-hoc test for one-way ANOVA."""
     result = stats.tukey_hsd(*group_data)
@@ -718,7 +719,7 @@ def _tukey_hsd_posthoc(
             "group_1": group_names[i],
             "group_2": group_names[j],
             "p_value": round(float(p_val), 6),
-            "significant": bool(p_val <= 0.05),
+            "significant": bool(p_val <= alpha),
             "cohens_d": round(float(d), 4),
         })
 
@@ -732,6 +733,7 @@ def _tukey_hsd_posthoc(
 def _games_howell_posthoc(
     group_names: List[str],
     group_data: List[np.ndarray],
+    alpha: float = 0.05,
 ) -> Dict[str, Any]:
     """Games-Howell post-hoc for Welch's ANOVA (unequal variances).
 
@@ -753,7 +755,7 @@ def _games_howell_posthoc(
             "statistic": round(float(stat), 6),
             "p_value": round(float(p), 6),
             "p_value_adjusted": round(float(p_adj), 6),
-            "significant": bool(p_adj <= 0.05),
+            "significant": bool(p_adj <= alpha),
             "cohens_d": round(float(d), 4),
         })
 
@@ -1006,7 +1008,7 @@ def run_one_way_anova(
                 f"Using one-way ANOVA (F-test)."
             )
             if test_result["significant"]:
-                post_hoc = _tukey_hsd_posthoc(group_names, group_data)
+                post_hoc = _tukey_hsd_posthoc(group_names, group_data, alpha)
         else:
             # Welch's ANOVA (unequal variances)
             # scipy doesn't have Welch's ANOVA directly; use Alexander-Govern
@@ -1068,7 +1070,7 @@ def run_one_way_anova(
                 f"Using Welch's ANOVA."
             )
             if test_result["significant"]:
-                post_hoc = _games_howell_posthoc(group_names, group_data)
+                post_hoc = _games_howell_posthoc(group_names, group_data, alpha)
 
     group_stats = {}
     for name, gd in zip(group_names, group_data):

@@ -204,6 +204,32 @@ class TestOneWayAnova:
         if result["test_used"] == "kruskal_wallis" and result["result"]["significant"]:
             assert result["post_hoc"]["method"] == "dunns_bonferroni"
 
+    @pytest.mark.parametrize("alpha", [0.01, 0.10])
+    @pytest.mark.parametrize(
+        "stds, method",
+        [
+            ((10, 10, 10), "tukey_hsd"),
+            ((4, 10, 20), "games_howell_approx"),
+        ],
+    )
+    def test_post_hoc_uses_chosen_alpha(self, stds, method, alpha):
+        seeds = {("tukey_hsd", 0.01): 4, ("games_howell_approx", 0.01): 3}
+        rng = np.random.default_rng(seeds.get((method, alpha), 1))
+        values = np.concatenate(
+            [rng.normal(m, s, 40) for m, s in zip((50, 56, 62), stds)]
+        )
+        groups = ["A"] * 40 + ["B"] * 40 + ["C"] * 40
+        df = pd.DataFrame({"score": values, "group": groups})
+
+        result = run_one_way_anova(df, "score", "group", alpha=alpha)
+        assert result["post_hoc"]["method"] == method
+
+        pairs = result["post_hoc"]["comparisons"]
+        p_values = [c.get("p_value_adjusted", c["p_value"]) for c in pairs]
+        # At least one pair must give a different answer for alpha and 0.05
+        assert any((p <= alpha) != (p <= 0.05) for p in p_values)
+        assert [c["significant"] for c in pairs] == [p <= alpha for p in p_values]
+
     def test_requires_at_least_3_groups(self):
         df = pd.DataFrame({
             "score": [1, 2, 3, 4],
