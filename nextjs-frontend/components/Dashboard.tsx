@@ -9,6 +9,7 @@ import {
   getDocumentPrice,
 } from '../lib/contractService';
 import { decryptFile } from '../lib/encryptionUtils';
+import StreamingEncryption from '../lib/streamingEncryption';
 
 interface DashboardProps {
   onBack: () => void;
@@ -114,14 +115,16 @@ export default function Dashboard({
       }
 
       const encryptedData = await response.text();
-      const decryptedData = decryptFile(encryptedData);
-      const bytes = new Uint8Array(
-        atob(decryptedData)
-          .split('')
-          .map((char) => char.charCodeAt(0))
-      );
+      // Files over 5 MB are uploaded in the chunked format
+      const bytes = encryptedData.includes('|METADATA_SEPARATOR|')
+        ? await new StreamingEncryption().decryptFileStream(encryptedData)
+        : new Uint8Array(
+            atob(decryptFile(encryptedData))
+              .split('')
+              .map((char) => char.charCodeAt(0))
+          );
 
-      const blob = new Blob([bytes], {
+      const blob = new Blob([bytes.buffer as ArrayBuffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
       const url = URL.createObjectURL(blob);
