@@ -106,9 +106,9 @@ exports.getSpreadsheetPreview = async (req, res) => {
     const headers = jsonData[0] || [];
     const dataRows = jsonData.slice(1) || [];
 
-    // Calculate 5% of rows (minimum 5 rows, maximum 50 rows)
+    // Calculate 5% of rows (minimum 5 rows, maximum 50 rows), capped at the rows available
     const totalRows = dataRows.length;
-    const previewRows = Math.max(5, Math.min(50, Math.ceil(totalRows * 0.05)));
+    const previewRows = Math.min(totalRows, Math.max(5, Math.min(50, Math.ceil(totalRows * 0.05))));
 
     // Extract first 5% of data for preview
     const previewData = dataRows.slice(0, previewRows);
@@ -120,7 +120,10 @@ exports.getSpreadsheetPreview = async (req, res) => {
       totalRows: totalRows,
       previewRows: previewRows,
       sheetName: firstSheetName,
-      message: `Preview showing first ${previewRows} of ${totalRows} rows (${((previewRows / totalRows) * 100).toFixed(1)}%)`,
+      message:
+        totalRows > 0
+          ? `Preview showing first ${previewRows} of ${totalRows} rows (${((previewRows / totalRows) * 100).toFixed(1)}%)`
+          : undefined,
     });
   } catch (error) {
     console.error("Error generating spreadsheet preview:", error.message);
